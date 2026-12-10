@@ -22,7 +22,6 @@ from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import (
     binary_closing,
     binary_dilation,
-    binary_opening,
     distance_transform_edt,
     gaussian_filter1d,
     label,
@@ -35,9 +34,9 @@ from .photo_surface import (
     balance_glaze,
     inspect_glaze,
     remove_specular_highlights,
-    segment_photo,
 )
-from .catalog_texture import angular_photo_atlas
+from .upload_surface import upload_exterior_atlas
+from .upload_handles import find_handle_holes, photographed_handle_band
 
 
 @dataclass
@@ -47,26 +46,8 @@ class LatheArtifacts:
     evidence: np.ndarray
     projection: dict
     perspective: dict
-
-
-def _segment_high_quality(image: Image.Image) -> np.ndarray:
-    """优先复用 BiRefNet 高清分割，不可用时回退 U2NetP。"""
-    try:
-        from .image_purifier import _foreground
-
-        buf = io.BytesIO()
-        image.save(buf, format="PNG")
-        rgba, _method = _foreground(buf.getvalue())
-        alpha = np.asarray(rgba.resize(image.size, Image.Resampling.BILINEAR))[:, :, 3]
-        mask = binary_closing(alpha > 140, iterations=2)
-        regions, count = label(mask)
-        if count:
-            sizes = np.bincount(regions.ravel())
-            sizes[0] = 0
-            return regions == int(np.argmax(sizes))
-    except Exception:
-        pass
-    return segment_photo(image, keep_openings=True)
+    silhouette: np.ndarray
+    silhouette_width: float
 
 
 def _estimate_axis_tilt(mask: np.ndarray) -> float:
@@ -188,22 +169,24 @@ def _extract_body_and_attachments(mask: np.ndarray):
     else:
         r_body = r_raw
 
+    band = photographed_handle_band(mask, find_handle_holes(mask, axis_x), axis_x)
+    if band is not None:
+        neck_radius = np.minimum(axis_x - band.bounds[:, 0], band.bounds[:, 1] - axis_x)
+        r_body -= band.weight * np.maximum(r_body - neck_radius, 0)
     r_body = np.maximum(gaussian_filter1d(r_body, sigma=max(1.2, h * 0.004)), 1.5)
 
     # 重建主体二维投影掩码，计算附件残差
     xs = np.arange(w)[None, :]
-    body_mask = np.abs(xs - axis_x) <= (r_body[:, None] + 1.5)
-    ear_mask = mask & (~body_mask)
-    ear_mask = binary_opening(ear_mask, iterations=2)
-    # 过滤极小毛刺，仅保留真实双耳/把手连通域
+    # Let confirmed handles overlap the wall slightly at their attachment points.
+    inset = 1.5 if band is None else 1.5 - band.weight[:, None] * max(4.5, w * .016)
+    outside = np.abs(xs - axis_x) > (r_body[:, None] + inset)
+    ear_mask = mask & outside & neck_band[:, None]
     regions, count = label(ear_mask)
-    filtered_ear = np.zeros_like(ear_mask)
     min_area = max(36, int(mask.sum() * 0.006))
-    for i in range(1, count + 1):
-        comp = regions == i
-        if comp.sum() >= min_area:
-            filtered_ear |= comp
-
+    sizes = np.bincount(regions.ravel(), minlength=count + 1)
+    keep = sizes >= min_area
+    keep[0] = False
+    filtered_ear = keep[regions]
     return axis_x, r_body, filtered_ear
 
 
@@ -335,23 +318,25 @@ def _build_ear_mesh(ear_mask: np.ndarray, crop_w: int, crop_h: int, axis_x: floa
     if not ear_mask.any():
         return None
     scale = DISPLAY_HEIGHT / max(crop_h - 1, 1)
-    dist = distance_transform_edt(ear_mask).astype(np.float32)
+    rows, cols = np.where(ear_mask)
+    y0, x0 = rows.min(), cols.min()
+    cropped = np.pad(ear_mask[y0:rows.max() + 1, x0:cols.max() + 1], 1)
+    dist = distance_transform_edt(cropped).astype(np.float32)
     max_t = float(dist.max())
     if max_t < 2.0:
         return None
     # 控制附件半厚，避免捏成大肉球
-    half_depth = np.minimum(dist * 0.85, max(3.5, crop_w * 0.045))
+    half_depth = np.where(cropped, np.minimum(dist * 0.85, max(3.5, crop_w * 0.045)), -1)
     extent = int(np.ceil(half_depth.max())) + 2
     z_vals = np.abs(np.arange(-extent, extent + 1, dtype=np.float32))
     vol = half_depth[:, :, None] - z_vals[None, None, :]
-    vol = np.pad(vol, ((1, 1), (1, 1), (0, 0)), mode="constant", constant_values=-1.0)
     try:
         verts, faces, _, _ = marching_cubes(vol, level=0.0, allow_degenerate=False)
     except ValueError:
         return None
     yy, xx, zz = verts.T
-    px = (xx - 1.0 - axis_x) * scale
-    py = (crop_h - 1 - (yy - 1.0)) * scale
+    px = (xx - 1.0 + x0 - axis_x) * scale
+    py = (crop_h - yy - y0) * scale
     pz = (zz - extent) * scale
     ear_mesh = trimesh.Trimesh(vertices=np.column_stack([px, py, pz]), faces=faces, process=True)
     ear_mesh.fix_normals()
@@ -391,13 +376,13 @@ def _build_lathe_atlas_and_uv(
         ext_arr = np.broadcast_to(pure[:, None, :], (size, size, 3)).astype(np.uint8)
         exterior = Image.fromarray(ext_arr)
     else:
-        from .photo_surface import photo_surface
-        _, exterior, _ = photo_surface(crop_img, crop_mask, size=size, neutral_glaze=False)
+        exterior = upload_exterior_atlas(surface, detail_photo=surface.texture_from_original(crop_img))
 
     # 2. 右侧拼接内腔素釉渐变区（物理隔离，过滤青花/彩绘颜料与阴影，提取真实素釉底色）
     mouth_w = 128
-    gutter = size // 4
-    atlas_w = size + gutter + mouth_w
+    width = exterior.width
+    gutter = width // 4
+    atlas_w = width + gutter + mouth_w
     body_rgb = np.asarray(surface.atlas, dtype=np.float32)
     ph, pw = body_rgb.shape[:2]
     y0, y1 = max(2, int(ph * 0.08)), max(8, int(ph * 0.45))
@@ -428,19 +413,17 @@ def _build_lathe_atlas_and_uv(
 
     atlas = Image.new("RGB", (atlas_w, size))
     atlas.paste(exterior, (0, 0))
-    atlas.paste(exterior.crop((0, 0, gutter, size)), (size, 0))
-    atlas.paste(mouth_img, (size + gutter, 0))
+    atlas.paste(exterior.crop((1, 0, gutter + 1, size)), (width, 0))
+    atlas.paste(mouth_img, (width + gutter, 0))
 
-    buf = io.BytesIO()
-    atlas.save(buf, format="JPEG", quality=95, subsampling=0)
-    atlas_loaded = Image.open(io.BytesIO(buf.getvalue()))
+    atlas_loaded = atlas
 
     # 3. 先用 attach_wrapped_photo_texture 处理 0/2pi 接缝，再将内壁/底面切分到右侧纯色区
     verts = np.asarray(mesh.vertices)
     u_angle = np.mod(np.arctan2(verts[:, 0], verts[:, 2]) / (2.0 * np.pi), 1.0)
     wrapped = attach_wrapped_photo_texture(mesh, atlas_loaded, u_angle)
     uv = wrapped.visual.uv.copy()
-    uv[:, 0] = (0.5 + uv[:, 0] * (size - 1.0)) / atlas_w
+    uv[:, 0] = (0.5 + uv[:, 0] * (width - 1.0)) / atlas_w
 
     # 根据三角面质心到外轮廓半径与法线朝向，精确识别内壁/口唇/底面
     fc = wrapped.triangles_center
@@ -459,7 +442,7 @@ def _build_lathe_atlas_and_uv(
         in_idx, in_rev = np.unique(faces[isolated], return_inverse=True)
         in_verts = wrapped.vertices[in_idx]
         in_norms = wrapped.vertex_normals[in_idx]
-        in_u = (size + gutter + 0.5 * mouth_w) / atlas_w
+        in_u = (width + gutter + 0.5 * mouth_w) / atlas_w
         in_v = np.clip(in_verts[:, 1] / DISPLAY_HEIGHT, 0.0, 1.0)
         in_uv = np.column_stack([np.full(len(in_idx), in_u), in_v]).astype(np.float32)
 
@@ -519,7 +502,9 @@ def reconstruct_lathe(
         image = ImageOps.exif_transpose(raw).convert("RGB")
         image.thumbnail((1280, 1600))
 
-    raw_mask = _segment_high_quality(image)
+    from .image_purifier import _foreground
+    foreground, _, _, reflection_cut = _foreground(image, {}, require_intact_outline=False)
+    raw_mask = np.asarray(foreground.getchannel("A")) > 128
     tilt = _estimate_axis_tilt(raw_mask)
     crop_img, crop_mask, bounds = _rotate_and_crop(image, raw_mask, tilt)
 
@@ -550,10 +535,10 @@ def reconstruct_lathe(
     has_opening, pitch_deg, rim_y, rim_inner_r = _detect_rim_perspective(
         np.asarray(crop_img), crop_mask, r_body, glaze_info
     )
-    # 若未检出明显暗洞但顶部前 12% 出现“从 0 急剧变宽到口沿外径”的俯拍椭圆弧，也截掉假顶
-    top_cap = max(6, int(len(r_body) * 0.12))
+    # 若未检出明显暗洞但最顶部 6% 内存在“先急剧变宽再收窄成颈”的真局部口沿峰值，截掉俯拍弧顶
+    top_cap = max(5, int(len(r_body) * 0.06))
     peak_idx = int(np.argmax(r_body[:top_cap]))
-    if (not has_opening or rim_y is None) and mouth_choice != "covered" and peak_idx >= 2 and r_body[0] < r_body[peak_idx] * 0.88:
+    if (not has_opening or rim_y is None) and mouth_choice != "covered" and 2 <= peak_idx < top_cap - 1 and r_body[0] < r_body[peak_idx] * 0.85 and r_body[peak_idx + 1] <= r_body[peak_idx]:
         rim_y = peak_idx
         has_opening = True
         ratio_ba = min(float(peak_idx) / max(float(r_body[peak_idx]), 2.0), 0.45)
@@ -584,8 +569,12 @@ def reconstruct_lathe(
     )
 
     _tick("外壁与内腔物理隔离贴图", 80)
+    body_mask = crop_mask
+    if ear_mask.any():
+        columns = np.arange(crop_mask.shape[1])
+        body_mask = crop_mask & (abs(columns - axis_x) <= r_body[:, None] + 1)
     textured_body, _surface, _atlas = _build_lathe_atlas_and_uv(
-        body_mesh, crop_img, crop_mask, glaze_info, outer_interp, should_open
+        body_mesh, crop_img, body_mask, glaze_info, outer_interp, should_open
     )
 
     ear_mesh = _build_ear_mesh(ear_mask, crop_img.width, crop_img.height, axis_x)
@@ -605,15 +594,17 @@ def reconstruct_lathe(
         out_geom = textured_body
 
     projection = {
-        "version": 16,
+        "version": 18,
         "geometry": "lathe-profile",
         "coverage": "symmetric-full",
         "method": "旋转体剖面车削、高光修补与内腔隔离贴图",
-        "mouth": "open" if (mouth_choice == "open" or (mouth_choice == "auto" and has_opening)) else "covered",
+        "mouth": "open" if should_open else "covered",
         "mouthSource": "auto-ellipse" if has_opening else "default",
         "hasAttachments": ear_mesh is not None,
         "sourceBounds": list(bounds),
     }
+    if reflection_cut is not None:
+        projection["reflectionCut"] = reflection_cut
     perspective = {
         "axisTiltDeg": round(tilt, 2),
         "estimatedPitchDeg": round(pitch_deg, 2),
@@ -625,4 +616,6 @@ def reconstruct_lathe(
         evidence=evidence,
         projection=projection,
         perspective=perspective,
+        silhouette=crop_mask,
+        silhouette_width=(crop_mask.shape[1] - 1) * DISPLAY_HEIGHT / (crop_mask.shape[0] - 1),
     )

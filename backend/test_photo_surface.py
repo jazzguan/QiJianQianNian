@@ -2,20 +2,95 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import numpy as np
 import trimesh
 from PIL import Image
 from pygltflib import GLTF2
 from app.photo_surface import photo_surface,profile_mesh,apply_photo_texture,export_photo_model
+from app.photo_surface import remove_specular_highlights, sample_mesh_colors
 from app.front_surface import FrontSurface
 from app.catalog_mouths import Mouth, build_catalog_vessel
 from app.catalog_texture import texture_catalog_mesh
-from app.upload_surface import UPLOAD_MOUTH_CHART_WIDTH, find_opening, fit_opening, smooth_quick_mesh, upload_texture
+from app.upload_surface import (
+    UPLOAD_MOUTH_CHART_WIDTH, find_opening, fit_opening, polish_opening,
+    round_photographed_lip, smooth_quick_mesh, upload_texture,
+)
 from app.upload_body import _section_radii, round_upload_body
 from app.upload_topology import _handle_holes, photo_lip, quick_handle_band, refine_upload_topology, visible_handle_holes
+from app.upload_handles import find_handle_holes
 
 
 class PhotoSurfaceTests(unittest.TestCase):
+    def test_painted_highlight_repair_keeps_pale_decoration_and_its_outline(self):
+        pixels = np.full((80, 80, 3), (95, 54, 28), dtype=np.uint8)
+        mask = np.ones((80, 80), dtype=bool)
+        pixels[14:18, 12:38] = (245, 244, 241)
+        pixels[32:36, 43:47] = 255
+        repaired = remove_specular_highlights(pixels, mask, painted=True)
+        outside_glint = mask.copy()
+        outside_glint[32:36, 43:47] = False
+        np.testing.assert_array_equal(repaired[outside_glint], pixels[outside_glint])
+        self.assertLess(int(repaired[34, 45].max()), 120)
+
+    def test_original_detail_is_aligned_and_excluded_from_handle_holes(self):
+        # Two-pixel stripes disappear from the small segmentation input.
+        yy, xx = np.indices((240, 180))
+        value = (100 + 50 * ((xx // 2) % 2)).astype(np.uint8)
+        original = Image.fromarray(np.repeat(value[:, :, None], 3, axis=2))
+        preview = original.resize((90, 120), Image.Resampling.BOX)
+        mask = np.zeros((120, 90), dtype=bool)
+        mask[10:110, 10:80] = True
+        mask[30:60, 20:40] = False
+        surface = FrontSurface(preview, mask)
+        recovered = surface.texture_from_original(original)
+        self.assertEqual(recovered.size, (140, 200))
+        detail = np.asarray(recovered, dtype=float)
+        reference = np.asarray(original, dtype=float)[20:220, 20:160]
+        baseline = np.asarray(surface.atlas.resize(recovered.size, Image.Resampling.BICUBIC), dtype=float)
+        interior = np.s_[110:170, 30:80]
+        self.assertLess(np.abs(detail[interior] - reference[interior]).mean(),
+                        np.abs(baseline[interior] - reference[interior]).mean())
+        np.testing.assert_array_equal(detail[50:85, 28:49], baseline[50:85, 28:49])
+        self.assertIs(surface.texture_from_original(Image.new('RGB', (300, 200))), surface.atlas)
+
+    def test_aligned_foreground_is_resized_with_the_photo(self):
+        image = Image.new('RGB', (1134, 1600), '#4160a0')
+        mask = np.zeros((1600, 1134), dtype=bool)
+        mask[200:1380, 250:900] = True
+        surface = FrontSurface(image, mask)
+        self.assertEqual(surface.atlas.size, surface.mask.shape[::-1])
+        self.assertAlmostEqual(surface.width, 30 * (649 / 1179), delta=.05)
+
+    def test_painted_front_reads_original_chart_while_side_keeps_its_wrap(self):
+        image, mask = self.fixture()
+        surface = FrontSurface(image, mask)
+        mesh = profile_mesh([[surface.width/2, 0], [surface.width/2, 30]], segments=96)
+        exterior = Image.new('RGB', (256, 160), (42, 73, 125))
+        photo = Image.new('RGB', surface.atlas.size, (207, 67, 38))
+        textured = upload_texture(mesh, surface, None, exterior=exterior, detail_photo=photo)
+
+        centers = textured.triangles_center
+        normals = textured.face_normals
+        middle = (centers[:, 1] > 5) & (centers[:, 1] < 25)
+        front = np.flatnonzero(middle & (normals[:, 2] > .98))
+        side = np.flatnonzero(middle & (normals[:, 0] > .98))
+        self.assertTrue(front.size and side.size)
+        front_color = sample_mesh_colors(textured, centers[front], front)
+        side_color = sample_mesh_colors(textured, centers[side], side)
+        self.assertGreater(np.median(front_color[:, 0]), 190)
+        self.assertLess(np.median(side_color[:, 0]), 65)
+
+    def test_narrow_ear_openings_on_both_sides_are_kept(self):
+        mask = np.zeros((702, 391), dtype=bool)
+        mask[:, 80:311] = True
+        for cy, cx in ((201, 105), (203, 287)):
+            y, x = np.ogrid[:702, :391]
+            mask[((x - cx) / 5.3)**2 + ((y - cy) / 10.7)**2 <= 1] = False
+        holes = find_handle_holes(mask, 195)
+        self.assertEqual(len(holes), 2)
+        self.assertTrue(all(len(y) > 140 for y, _ in holes))
+
     @staticmethod
     def fixture():
         pixels=np.zeros((240,160,3),dtype=np.uint8)
@@ -190,6 +265,83 @@ class PhotoSurfaceTests(unittest.TestCase):
         self.assertFalse(chart[(centers[:, 1] > 8) & (centers[:, 1] < 20)
                                & (textured.face_normals[:, 0] * centers[:, 0] > 3)].any())
 
+    def test_opening_fits_inside_a_narrow_neck_below_a_flared_rim(self):
+        levels = [0, 4, 10, 18, 23, 26.5, 29, 30]
+        radii = [3.2, 3.1, 5.5, 4.2, 2.15, 2., 3.3, 4.45]
+        outline = np.interp(np.linspace(30, 0, 300), levels, radii)
+        mask = np.abs(np.linspace(-6, 6, 121))[None, :] <= outline[:, None]
+        surface = FrontSurface(Image.new('RGB', (121, 300), '#d0b88e'), mask)
+        mesh = trimesh.creation.revolve([[0, 0], *zip(radii, levels), [0, 30]], sections=72)
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+        mesh.fix_normals()
+
+        opened, mouth, status, _, _ = refine_upload_topology(mesh, surface, 'open')
+
+        self.assertEqual(status, 'open')
+        self.assertTrue(opened.is_watertight)
+        self.assertEqual(opened.euler_number, mesh.euler_number)
+        self.assertIsNotNone(mouth)
+        self.assertLess(mouth.floor, 24.)
+
+    def test_top_photo_lip_correction_skips_other_vessels_and_preserves_the_body(self):
+        profile = [[0, 0], [4, 0], [8, 12], [7, 24], [4.5, 27], [4.1, 30],
+                   [3.55, 30], [3.25, 26], [0, 19]]
+        mesh = trimesh.creation.revolve(profile, sections=96,
+            transform=trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+        vertices = mesh.vertices.copy()
+        vertices[:, 2] *= 1 + .25 * np.clip((vertices[:, 1] - 24) / 3, 0, 1)
+        mesh.vertices = vertices
+        mouth = find_opening(mesh)
+        self.assertIsNotNone(mouth)
+        image, mask = self.fixture()
+        surface = FrontSurface(image, mask)
+        self.assertIs(round_photographed_lip(mesh, surface, mouth)[0], mesh)
+        surface.glaze.update(lowTexture=True, overheadOpening=True)
+        for diagnosis in ({'flatProfile': True}, {'sideEvidence': {'ratio': .68}}, {'mouthMode': 'covered'}):
+            self.assertIs(round_photographed_lip(mesh, surface, mouth, diagnosis=diagnosis)[0], mesh)
+        oval = mesh.copy()
+        oval.apply_scale([1, 1, 1.25])
+        self.assertIs(round_photographed_lip(oval, surface, find_opening(oval))[0], oval)
+        repaired, measured = round_photographed_lip(mesh, surface, mouth)
+        np.testing.assert_array_equal(repaired.faces, mesh.faces)
+        np.testing.assert_array_equal(repaired.vertices[mesh.vertices[:, 1] < 21], mesh.vertices[mesh.vertices[:, 1] < 21])
+        self.assertAlmostEqual(measured.outer[1] / measured.outer[0], 1, delta=.08)
+        self.assertLessEqual(measured.floor, mouth.floor + .2)
+
+    @unittest.skipUnless('manifold' in trimesh.boolean.engines_available, 'Manifold runtime is unavailable')
+    def test_polishing_shallow_mouth_widens_and_deepens_inside_existing_shell(self):
+        outer = [[0, 0], [4, 0], [7, 9], [6, 20], [3.2, 24], [4.1, 30]]
+        inner = [[3.2, 30], [2.25, 26], [0, 26]]
+        mesh = trimesh.creation.revolve(outer + inner, sections=72,
+            transform=trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+        mouth = find_opening(mesh)
+        self.assertIsNotNone(mouth)
+
+        refined, opening = polish_opening(mesh, mouth)
+
+        self.assertTrue(refined.is_volume)
+        self.assertEqual(refined.euler_number, mesh.euler_number)
+        np.testing.assert_allclose(refined.bounds, mesh.bounds, atol=1.e-5)
+        self.assertLess(opening.floor, mouth.floor - 3.)
+        self.assertGreater(np.mean(opening.inner / opening.outer), np.mean(mouth.inner / mouth.outer) + .025)
+
+    def test_underside_chart_keeps_the_downward_sloped_exterior_painted(self):
+        vertices = [[0, 0], [5, 0], [4, 2], [4, 3.5], [6.9, 5.2],
+                    [8, 10], [8, 17], [4, 25], [4, 30], [0, 30]]
+        mesh = trimesh.creation.revolve(vertices, sections=64)
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+        mesh.fix_normals()
+        mask = np.ones((180, 96), dtype=bool)
+        photo = FrontSurface(Image.new('RGB', (96, 180), '#4274bb'), mask)
+        textured = upload_texture(mesh, photo, None)
+
+        y = textured.triangles_center[:, 1]
+        fixed = np.all(np.ptp(textured.visual.uv[textured.faces], axis=1) < 1e-10, axis=1)
+        sloped = (y > 3.5) & (y < 5.2) & (textured.face_normals[:, 1] < -.32)
+        self.assertTrue(sloped.any())
+        self.assertFalse(fixed[sloped].any())
+        self.assertTrue(fixed[y < .01].all())
+
     def test_upload_restores_visible_handles_and_respects_mouth_choice(self):
         from PIL import ImageDraw
         import trimesh
@@ -235,6 +387,27 @@ class PhotoSurfaceTests(unittest.TestCase):
         before, _ = _section_radii(swollen, [level], directions)
         after, _ = _section_radii(cleaned, [level], directions)
         self.assertLess(after.max(), .82 * before.max())
+
+        # The volumetric repair can reject a noisy generated surface. Recover
+        # photographed ears locally while retaining the original vessel body.
+        levels = np.linspace(0, 30, 121)
+        profile = np.interp(levels, [0, 10, 17, 20, 24, 26, 30], [5, 10, 8, 7, 7, 3, 3])
+        blocked = trimesh.creation.revolve(
+            np.vstack([[0, 0], np.column_stack([profile, levels]), [0, 30]]), sections=64,
+        )
+        blocked.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+        blocked = surface.align_mesh(blocked)
+        self.assertEqual(visible_handle_holes(blocked, surface, holes), [False, False])
+        with patch('app.upload_topology._mesh_volume',
+                   side_effect=lambda _mesh, x, y, z, step: np.full((len(y), len(x), len(z)), -step, np.float32)):
+            recovered, mouth, state, source, restored = refine_upload_topology(
+                blocked, surface, "covered", handle_band=band,
+            )
+        self.assertEqual((state, source, restored), ("covered", "user", 2))
+        self.assertIsNone(mouth)
+        self.assertTrue(recovered.is_watertight)
+        self.assertEqual(visible_handle_holes(recovered, surface, holes), [True, True])
+        np.testing.assert_allclose(blocked.bounds[:, 1], recovered.bounds[:, 1])
 
     def test_glb_contains_texture_and_unlit_material(self):
         image,mask=self.fixture();profile,atlas,_=photo_surface(image,mask,size=128)

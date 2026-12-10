@@ -182,6 +182,7 @@ const MOUTH_LABELS = { open: '敞口', sealed: '封口', covered: '有盖 · 保
 
 function VersionCompare({ left, right }: { left: AgentVersion; right: AgentVersion }) {
   const sync = useRef<SynchronizedOrbit | null>(null)
+  const [panMode, setPanMode] = useState(false)
   const axes = Object.entries(left.quality.items)
   const point = (index: number, score: number) => {
     const angle = index * Math.PI * 2 / axes.length - Math.PI / 2
@@ -194,6 +195,11 @@ function VersionCompare({ left, right }: { left: AgentVersion; right: AgentVersi
     : right.assessment.geometryScore - left.assessment.geometryScore
   return (
     <div className="space-y-4">
+      <button type="button" aria-pressed={panMode} onClick={() => setPanMode(!panMode)}
+        title="开启后，用鼠标左键或单指拖动任一模型，两侧同步平移"
+        className="btn-ghost !min-h-9 !px-3 !py-1 !text-xs aria-pressed:!border-gold aria-pressed:!bg-gold/20">
+        {panMode ? '同步平移中' : '同步平移'}
+      </button>
       <div className="grid grid-cols-2 gap-2 sm:gap-4">
         {[left, right].map((version) => (
           <div key={version.id} className="min-w-0 overflow-hidden rounded-lg border border-ink/10">
@@ -202,7 +208,7 @@ function VersionCompare({ left, right }: { left: AgentVersion; right: AgentVersi
               <strong className="text-gold">{SCORE_LABELS[version.assessment.basis]} {version.assessment.score.toFixed(1)} 分</strong>
             </div>
             <div className="h-44 bg-ivory/30 sm:h-72">
-              <ModelCompareViewer url={version.modelUrl} sync={sync} />
+              <ModelCompareViewer url={version.modelUrl} sync={sync} panMode={panMode} />
             </div>
           </div>
         ))}

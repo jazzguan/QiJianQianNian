@@ -42,6 +42,8 @@ def initialize():
         CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY, user_id TEXT REFERENCES users(id), task_id TEXT, answer TEXT, correct INTEGER, feedback TEXT, created REAL);
         CREATE TABLE IF NOT EXISTS reconstructions(id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id), data TEXT NOT NULL, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_models(user_id TEXT REFERENCES users(id), task_id TEXT REFERENCES reconstructions(id), created REAL, PRIMARY KEY(user_id,task_id));
+        CREATE TABLE IF NOT EXISTS profile_study(token TEXT PRIMARY KEY, cohort TEXT NOT NULL, stage TEXT NOT NULL,
+            pre INTEGER, post INTEGER, sus REAL, created REAL NOT NULL, learning_started REAL, completed REAL);
         ''')
         if seed.exists():
             for artifact in json.loads(seed.read_text(encoding='utf-8')):

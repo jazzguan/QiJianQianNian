@@ -47,7 +47,16 @@
 
 TokenHub 用户在 `backend/.env` 配置 `TOKENHUB_API_KEY` 即可选择「腾讯云混元 3D Pro」。默认使用广州接入点和 `hy-3d-3.1`。要启用 TokenHub 辅助视图，可再配置 `QJQN_TOKENHUB_IMAGE_MODEL=hy-image-v3.5-preview`，让云端 3D 直接使用该图像模型返回的临时图片 URL。现有 TC3 路径继续支持直接提交辅助视图。 [TokenHub 混元 3D 调用指南](https://cloud.tencent.com/document/product/1823/137181) · [Hy-Image 图像接口](https://cloud.tencent.com/document/product/1823/135745)
 
-本地答辩机可使用 `./start.ps1 -Demo` 打开隔离的演示数据库和模型缓存。账号和密码保存于本机 `backend/cache/agent3d-demo/查看账号.txt`。在「瓷器三维复原」展开「智能体重建记录」可回看已预置的结果。演示模式在启动时关闭云端凭证和预热。
+首次在答辩机或新检出的工作目录运行时，先下载 [演示数据 ZIP](https://github.com/jazzguan/QiJianQianNian/releases/tag/reconstruction-demo-2026-12-10)。压缩包包含同一个演示账号的重建记录、原图、各版本 GLB、质检图、收藏和学习事件。使用已安装项目后端依赖的 Python，在项目根目录执行以下命令。
+
+```powershell
+python backend/demo_fixture.py restore .\reconstruction-demo.zip
+.\start.ps1 -Demo
+```
+
+恢复时根据提示设置本机密码，然后用 `reconstruction-demo` 登录。在「三维重建」展开「智能体重建记录」即可查看成品。首选本机已有的演示库时可直接启动 `start.ps1 -Demo`。恢复脚本会保留已有目录并拒绝覆盖。分享包中的记录会归入新建的本机账号，密码和已有会话由本机独立管理。
+
+更新测试快照时，可用 `python backend/demo_fixture.py export reconstruction-demo.zip --username <本机演示用户名>` 导出该账号的数据。演示模式在启动时关闭云端凭证和预热。
 
 ## 数据
 

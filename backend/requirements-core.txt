@@ -1,6 +1,7 @@
 # API, CPU reconstruction, model inspection and cloud adapters.
 onnxruntime
 trimesh>=4.11
+manifold3d>=3,<4
 scipy
 numpy
 Pillow

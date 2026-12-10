@@ -37,7 +37,7 @@ interface ModelPreloadStatus {
   device: string;
 }
 
-export default function Reconstruction() {
+export default function Reconstruction({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth(),
     { current, setCurrent, clearCurrent } = usePorcelainModel();
   const [task, setTask] = useState<ReconstructTask | null>(null),
@@ -316,19 +316,23 @@ export default function Reconstruction() {
     unknown: "待确认，可选择器口状态后重新复原",
   }[mouthProjection.mouth ?? "unknown"];
   return (
-    <div className="page-shell">
-      <h1 className="font-display text-3xl">瓷器三维复原</h1>
-      <p className="mt-2 text-sm text-ink-soft">
-        上传器物照片，查看从前景净化到模型质检的过程，并在初版上继续精修。
-        重建完可以{" "}
-        <Link to="/fingerprint" className="text-gold underline">以形搜形</Link>
-        ，在馆藏里找形制最接近的器物。
-      </p>
-      <p className="mt-1 text-xs text-ink-soft">
-        能绕器物拍一圈的话，用{" "}
-        <Link to="/multiview" className="text-gold underline">环绕建档</Link>{" "}
-        拿真实几何（多点摄影测量，慢一些）。
-      </p>
+    <div className={embedded ? "mt-2" : "page-shell"}>
+      {!embedded && (
+        <>
+          <h1 className="font-display text-3xl">瓷器三维复原</h1>
+          <p className="mt-2 text-sm text-ink-soft">
+            上传器物照片，查看从前景净化到模型质检的过程，并在初版上继续精修。
+            重建完可以{" "}
+            <Link to="/fingerprint" className="text-gold underline">以形搜形</Link>
+            ，在馆藏里找形制最接近的器物。
+          </p>
+          <p className="mt-1 text-xs text-ink-soft">
+            能绕器物拍一圈的话，用{" "}
+            <Link to="/multiview" className="text-gold underline">环绕建档</Link>{" "}
+            拿真实几何（多点摄影测量，慢一些）。
+          </p>
+        </>
+      )}
       {preload && mode !== "agentic" && (
         <div
           className={

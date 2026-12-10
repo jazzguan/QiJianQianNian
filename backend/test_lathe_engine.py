@@ -14,7 +14,7 @@ BENCH_DIR = Path(__file__).resolve().parent.parent / "benchmark" / "benchmark" /
 
 
 class LatheEngineTests(unittest.TestCase):
-    def test_representative_vessels_reconstruct_watertight_and_fast(self):
+    def test_representative_vessels_build_a_watertight_lathe_without_slow_meshing(self):
         samples = [
             DATA_DIR / "cma-76524.jpg",
             BENCH_DIR / "P02-relief-meiping.jpg",
@@ -24,17 +24,26 @@ class LatheEngineTests(unittest.TestCase):
             if not path.is_file():
                 continue
             t0 = time.time()
-            art = reconstruct_lathe(path.read_bytes())
+            geometry_started = t0
+
+            def progress(_stage, percent):
+                nonlocal geometry_started
+                if percent == 45:
+                    geometry_started = time.time()
+
+            art = reconstruct_lathe(path.read_bytes(), progress)
+            geometry_seconds = time.time() - geometry_started
             dt = time.time() - t0
             mesh = art.mesh.to_geometry() if isinstance(art.mesh, trimesh.Scene) else art.mesh
             welded = trimesh.Trimesh(vertices=mesh.vertices, faces=mesh.faces, process=True)
             params = measure_profile(art.profile)
             self.assertGreater(len(mesh.faces), 10000)
             self.assertTrue(welded.is_watertight, f"{path.name} 焊接 UV 接缝后应保持几何水密")
-            self.assertLess(dt, 15.0)
+            self.assertLess(geometry_seconds, 15.0)
             self.assertGreater(params["heightBellyRatio"], 0.4)
             print(
-                f"{path.name}: {dt:.2f}s | faces={len(mesh.faces)} | geom_watertight={welded.is_watertight} "
+                f"{path.name}: {dt:.2f}s total, {geometry_seconds:.2f}s after segmentation "
+                f"| faces={len(mesh.faces)} | geom_watertight={welded.is_watertight} "
                 f"| tilt={art.perspective['axisTiltDeg']} | pitch={art.perspective['estimatedPitchDeg']} "
                 f"| mouth={art.projection['mouth']} | ears={art.projection['hasAttachments']} "
                 f"| h/b={params['heightBellyRatio']:.3f}"

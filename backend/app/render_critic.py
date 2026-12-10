@@ -2,7 +2,7 @@
 import numpy as np
 import trimesh
 from PIL import Image, ImageDraw, ImageOps
-from scipy.ndimage import binary_closing, distance_transform_edt
+from scipy.ndimage import binary_closing, binary_erosion, distance_transform_edt, gaussian_filter
 
 from .image_purifier import encode_image
 from .providers import ProviderError, vision_completion
@@ -168,6 +168,73 @@ def render_mouth_closeup(parts, mouth, size=640):
     return _top_projection(upper, mouth.center, size, scale)
 
 
+def upload_finish_checks(mesh, parts, surface, grid):
+    """Measure visible finish defects independently from the overall mesh score."""
+    from .upload_surface import find_opening, upload_texture_features
+    from .upload_topology import quick_handle_band
+
+    band = quick_handle_band(surface)
+    sparse_ears, dense_sides = upload_texture_features(surface, band)
+    measurements, defects = {}, []
+    if surface.glaze['lowTexture'] and surface.glaze['overheadOpening'] and band is None:
+        mouth = find_opening(mesh)
+        if mouth is not None:
+            ratio = float(mouth.outer.min() / mouth.outer.max())
+            measurements['topLipAxisRatio'] = round(ratio, 3)
+            if ratio < .88:
+                defects.append(f'俯视口沿短长轴比约 {ratio:.0%}，检查口沿重影和椭圆拉长')
+        # Sparse point samples leave holes that can look like fine decoration.
+        # Measure relief on the actual triangle render, well inside the outline.
+        transform = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+        facing = [part.copy().apply_transform(transform) for part in parts]
+        size = 420
+        center = mesh.bounds.mean(axis=0)[[0, 1]]
+        scale = (size - 28) / mesh.extents.max()
+        front = np.asarray(_top_projection(facing, center, size, scale))
+        mask = binary_erosion(np.any(front != [242, 239, 232], axis=2), iterations=5)
+        value = front.astype(np.float32).mean(axis=2)
+        relief = gaussian_filter(value, .75) - gaussian_filter(value, 3.2)
+        pixels = mask[135:285, 110:310] & (value[135:285, 110:310] < 220)
+        if pixels.any():
+            measurements['frontReliefContrast'] = round(float(np.median(abs(relief[135:285, 110:310][pixels]))), 3)
+    if sparse_ears and len(parts) == 1 and len(parts[0].faces) == len(mesh.faces):
+        part = parts[0]
+        if getattr(part.visual, 'uv', None) is not None:
+            pairs = mesh.face_adjacency
+            shared = part.faces[pairs[:, 0], :, None] == part.faces[pairs[:, 1], None, :]
+            points = mesh.vertices[mesh.face_adjacency_edges].mean(axis=1)
+            lo, hi, weight = band.at_height(points[:, 1])
+            width = surface.mask.shape[1]
+            column = (points[:, 0] / surface.width + .5) * (width - 1)
+            roots = np.minimum(abs(column - lo), abs(column - hi)) < .10 * width
+            adjacent = (shared.sum(axis=(1, 2)) < 2) & roots & (weight > .35)
+            adjacent &= np.sum(mesh.face_normals[pairs[:, 0]] * mesh.face_normals[pairs[:, 1]], axis=1) > .80
+            if adjacent.any():
+                p, q = pairs[adjacent].T
+                delta = abs(sample_mesh_colors(part, points[adjacent], p).astype(float)
+                            - sample_mesh_colors(part, points[adjacent], q).astype(float))
+                jump = float(np.quantile(delta.mean(axis=1), .97))
+                measurements['earRootColorJump'] = round(jump, 2)
+                if jump > 25:
+                    defects.append('耳根邻面颜色跳变明显，检查侧面的黑缝和贴图断带')
+    if dense_sides:
+        side = np.asarray(grid)[:264, 264:528].astype(np.float32)
+        mask = binary_erosion(np.any(side != [242, 239, 232], axis=2), iterations=5)
+        chroma = side - side.mean(axis=2, keepdims=True)
+        layer = gaussian_filter(chroma, (.65, .65, 0))
+        dy, dx = np.gradient(layer, axis=(0, 1))
+        across = gaussian_filter(np.sum(dx**2, axis=2), 4.2)
+        down = gaussian_filter(np.sum(dy**2, axis=2), 4.2)
+        active = mask & ((across + down) > 1.)
+        active[:137] = active[207:] = False
+        if np.count_nonzero(active) >= 60:
+            anisotropy = float(np.median(np.abs(np.log((across[active] + .04) / (down[active] + .04)))))
+            measurements['sidePatternAnisotropy'] = round(anisotropy, 3)
+            if anisotropy > .63:
+                defects.append('侧面彩纹的横纵变化不均，检查局部花纹拉伸')
+    return measurements, defects
+
+
 def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, allow_redraw):
     mesh, evidence, parts, quality, checks = evaluate_geometry(scene, evidence_surface, diagnosis, engine)
     measurements, defects, actions, critical = checks
@@ -176,6 +243,10 @@ def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, 
     defects.extend(mouth_defects)
     actions.update(mouth_actions)
     grid = _render(parts, mesh.bounds)
+    if engine == 'hunyuan' and evidence_surface is not None:
+        finish_metrics, finish_defects = upload_finish_checks(mesh, parts, evidence_surface, grid)
+        measurements.update(finish_metrics)
+        defects.extend(finish_defects)
     specialty_penalty = 6.0 if 'mouth' in mouth_actions else (5.0 if 'cavity' in mouth_actions else 0.0)
     if 'floor' in actions:
         specialty_penalty += min(6, 8 * (measurements['baseExpansion'] - 1.25))

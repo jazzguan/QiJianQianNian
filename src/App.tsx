@@ -1,8 +1,7 @@
 import { useLayoutEffect } from "react";
-import { Route, Routes, Outlet, useLocation, useNavigationType } from "react-router-dom";
+import { Link, Route, Routes, Outlet, useLocation, useNavigationType } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import { PorcelainModelManagerProvider } from "./stores/PorcelainModelManager";
-import Home from "./pages/Home";
 import Reconstruction from "./pages/Reconstruction";
 import Multiview from "./pages/Multiview";
 import TimelinePage from "./pages/Timeline";
@@ -16,6 +15,11 @@ import Artifact from "./pages/Artifact";
 import Auth from "./pages/Auth";
 import Learning from "./pages/Learning";
 import { AuthProvider, CatalogProvider } from "./stores/Platform";
+import ShapeReconstruction from "./pages/Profiles/Reconstruct";
+import { ProfileHome, ShapeEvolution, ShapeSpace } from "./pages/Profiles/Explore";
+import { ShapeLab, ShapeLearning } from "./pages/Profiles/Learning";
+import ShapeStudy from "./pages/Profiles/Study";
+import { ProfileProvider } from "./pages/Profiles/shared";
 
 function Layout() {
   const { pathname } = useLocation();
@@ -33,8 +37,11 @@ function Layout() {
         <p className="font-display text-sm tracking-[0.3em] text-ink">
           器见千年
         </p>
-        <p className="mt-2 text-xs text-ink-soft">
-          从一件瓷器，看见千年形制演化
+        <p className="mt-2 flex items-center justify-center gap-4 text-xs text-ink-soft">
+          <span>中国古瓷三维重建与器型学习平台</span>
+          <Link to="/shape-lab" className="underline underline-offset-4 hover:text-ink">
+            精度评测数据
+          </Link>
         </p>
       </footer>
     </div>
@@ -46,9 +53,16 @@ export default function App() {
     <AuthProvider>
       <CatalogProvider>
         <PorcelainModelManagerProvider>
+          <ProfileProvider>
           <Routes>
             <Route element={<Layout />}>
-              <Route path="/" element={<Home />} />
+              <Route path="/" element={<ProfileHome />} />
+              <Route path="/shape-reconstruction" element={<ShapeReconstruction />} />
+              <Route path="/shape-space" element={<ShapeSpace />} />
+              <Route path="/shape-evolution" element={<ShapeEvolution />} />
+              <Route path="/shape-learning" element={<ShapeLearning />} />
+              <Route path="/shape-lab" element={<ShapeLab />} />
+              <Route path="/shape-study" element={<ShapeStudy />} />
               <Route path="/reconstruction" element={<Reconstruction />} />
               <Route path="/multiview" element={<Multiview />} />
               <Route path="/timeline" element={<TimelinePage />} />
@@ -63,6 +77,7 @@ export default function App() {
               <Route path="/auth" element={<Auth />} />
             </Route>
           </Routes>
+          </ProfileProvider>
         </PorcelainModelManagerProvider>
       </CatalogProvider>
     </AuthProvider>

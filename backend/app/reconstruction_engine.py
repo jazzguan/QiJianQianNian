@@ -55,7 +55,7 @@ def _auto_order():
 _inference_lock = threading.Lock()
 
 
-def reconstruct(image_bytes, progress, engine=None):
+def reconstruct(image_bytes, progress, engine=None, *, prepare_hunyuan_image=None):
     """单图重建：返回 (trimesh, 引擎名)。
 
     engine 为请求级指定（"hunyuan"/"instantmesh"/"auto"），由前端按用户选择传入；
@@ -78,8 +78,11 @@ def reconstruct(image_bytes, progress, engine=None):
                 from .lathe_engine import reconstruct_lathe
                 return reconstruct_lathe(image_bytes, progress).mesh, "lathe"
             module = __import__(f"app.{name}_engine", fromlist=["reconstruct"])
+            engine_image = image_bytes
+            if name == "hunyuan" and prepare_hunyuan_image is not None:
+                engine_image = prepare_hunyuan_image()
             with _inference_lock:
-                return module.reconstruct(image_bytes, progress), name
+                return module.reconstruct(engine_image, progress), name
         except Exception as exc:
             errors.append(f"{name}: {exc}")
             if requested != "auto":

@@ -5,18 +5,20 @@ import { ContactShadows, OrbitControls } from '@react-three/drei'
 import { GLTFLoader } from 'three-stdlib'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { backendEndpoint, getAccessToken } from '../../api/client'
+import { orbitDragBindings } from '../orbitDragBindings'
 
 class EngineCompareLoader extends GLTFLoader {}
 
 export interface SynchronizedOrbit {
   offset: THREE.Vector3
+  pan: THREE.Vector3
   revision: number
 }
 
 type Sync = { current: SynchronizedOrbit | null }
 
 /** 加载 GLB 并按自身包围盒居中，底部落在 y=0，保证不同引擎模型取景一致。 */
-function CenteredModel({ url, sync }: { url: string; sync?: Sync }) {
+function CenteredModel({ url, sync, panMode }: { url: string; sync?: Sync; panMode: boolean }) {
   const { scene: original } = useLoader(EngineCompareLoader, backendEndpoint(url), (loader) => {
     const token = getAccessToken()
     loader.setRequestHeader(token ? { Authorization: `Bearer ${token}` } : {})
@@ -42,17 +44,18 @@ function CenteredModel({ url, sync }: { url: string; sync?: Sync }) {
   return (
     <group>
       <primitive object={scene} />
-      <CameraRig size={size} sync={sync} />
+      <CameraRig size={size} sync={sync} panMode={panMode} />
     </group>
   )
 }
 
-function CameraRig({ size, sync }: { size: THREE.Vector3; sync?: Sync }) {
+function CameraRig({ size, sync, panMode }: { size: THREE.Vector3; sync?: Sync; panMode: boolean }) {
   const { camera } = useThree()
   const controlsRef = useRef<OrbitControlsImpl | null>(null)
   const seen = useRef(0)
   const applying = useRef(false)
   const maxDim = Math.max(size.x, size.y, size.z) || 1
+  const center = useMemo(() => new THREE.Vector3(0, size.y / 2, 0), [size.y])
   useMemo(() => {
     const dist = maxDim * 2.1
     camera.position.set(dist * 0.5, dist * 0.7, dist)
@@ -66,16 +69,17 @@ function CameraRig({ size, sync }: { size: THREE.Vector3; sync?: Sync }) {
     if (!orbit || !controls || orbit.revision === seen.current) return
     seen.current = orbit.revision
     applying.current = true
+    controls.target.copy(orbit.pan).multiplyScalar(maxDim).add(center)
     camera.position.copy(orbit.offset).multiplyScalar(maxDim).add(controls.target)
     controls.update()
     applying.current = false
   })
   return (
     <OrbitControls
+      {...orbitDragBindings(panMode)}
       ref={controlsRef}
-      target={[0, size.y / 2, 0]}
+      target={center}
       enableDamping={!sync}
-      enablePan={!sync}
       dampingFactor={0.08}
       onChange={() => {
         if (!sync || applying.current || !controlsRef.current) return
@@ -83,6 +87,7 @@ function CameraRig({ size, sync }: { size: THREE.Vector3; sync?: Sync }) {
         seen.current = revision
         sync.current = {
           offset: camera.position.clone().sub(controlsRef.current.target).divideScalar(maxDim),
+          pan: controlsRef.current.target.clone().sub(center).divideScalar(maxDim),
           revision,
         }
       }}
@@ -90,7 +95,7 @@ function CameraRig({ size, sync }: { size: THREE.Vector3; sync?: Sync }) {
   )
 }
 
-export function ModelCompareViewer({ url, sync }: { url: string; sync?: Sync }) {
+export function ModelCompareViewer({ url, sync, panMode = false }: { url: string; sync?: Sync; panMode?: boolean }) {
   return (
     <Canvas
       dpr={[1, 1.5]}
@@ -102,7 +107,7 @@ export function ModelCompareViewer({ url, sync }: { url: string; sync?: Sync }) 
       <directionalLight position={[5, 8, 5]} intensity={1.6} />
       <directionalLight position={[-5, 4, -4]} intensity={0.5} />
       <Suspense fallback={null}>
-        <CenteredModel url={url} sync={sync} />
+        <CenteredModel url={url} sync={sync} panMode={panMode} />
         <ContactShadows position={[0, 0, 0]} opacity={0.3} scale={12} blur={2.4} far={4} frames={1} />
       </Suspense>
     </Canvas>

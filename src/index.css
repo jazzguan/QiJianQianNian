@@ -60,12 +60,18 @@ body {
   right: 0;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom));
   border-top: 1px solid rgba(30, 42, 58, 0.12);
   background: rgba(252, 250, 244, 0.97);
   box-shadow: 0 -8px 24px rgba(30, 42, 58, 0.08);
   backdrop-filter: blur(14px);
+}
+
+@media (min-width: 1024px) {
+  .mobile-bottom-nav {
+    display: none;
+  }
 }
 
 .mobile-bottom-link {

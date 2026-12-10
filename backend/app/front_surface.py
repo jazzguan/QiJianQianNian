@@ -4,7 +4,7 @@ import io
 import numpy as np
 import trimesh
 from PIL import Image, ImageOps
-from scipy.ndimage import distance_transform_edt, gaussian_filter1d
+from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d
 from skimage.measure import marching_cubes
 
 from .config import DISPLAY_HEIGHT
@@ -19,8 +19,17 @@ from .quality import section_width_profile
 class FrontSurface:
     def __init__(self, image, mask=None):
         image = ImageOps.exif_transpose(image).convert("RGB")
+        original_size = image.size
         image.thumbnail((1024, 1536))
-        mask = segment_photo(image, keep_openings=True) if mask is None else np.asarray(mask, dtype=bool)
+        self.frame_size = image.size
+        if mask is None:
+            mask = segment_photo(image, keep_openings=True)
+        else:
+            mask = np.asarray(mask, dtype=bool)
+            if mask.shape != original_size[::-1]:
+                raise ValueError("前景与照片尺寸不一致")
+            if image.size != original_size:
+                mask = np.asarray(Image.fromarray(mask).resize(image.size, Image.Resampling.NEAREST))
         rows, columns = np.where(mask)
         if not len(rows) or np.ptp(rows) < 20 or np.ptp(columns) < 10:
             raise ValueError("无法提取完整的器物轮廓，请上传器物完整入镜的正面照片。")
@@ -51,7 +60,7 @@ class FrontSurface:
         glaze = inspect_glaze(crop, self.mask)
         self.glaze = {'lowTexture': glaze['lowTexture'], 'sideShadow': glaze['sideShadow'],
                       'overheadOpening': bool(glaze['opening'].any())}
-        crop = remove_specular_highlights(crop, self.mask, glaze['opening'])
+        crop = remove_specular_highlights(crop, self.mask, glaze['opening'], painted=not glaze['lowTexture'])
         glaze['light'] = np.asarray(crop, dtype=np.float32) @ np.array([.2126, .7152, .0722], dtype=np.float32)
         self.neutral_glaze = self.glaze['sideShadow'] or self.glaze['overheadOpening']
         if self.neutral_glaze and safe.any():
@@ -61,6 +70,50 @@ class FrontSurface:
         buffer = io.BytesIO()
         Image.fromarray(colors).save(buffer, format="JPEG", quality=95, subsampling=0)
         self.atlas = Image.open(io.BytesIO(buffer.getvalue()))
+
+    def texture_from_original(self, original):
+        """Recover registered photo detail inside the cleaned foreground only."""
+        original = ImageOps.exif_transpose(original).convert("RGB")
+        fw, fh = self.frame_size
+        sx, sy = original.width / fw, original.height / fh
+        relief = self.glaze['lowTexture'] and self.glaze['overheadOpening']
+        if (min(sx, sy) <= 1.02 and not relief) or abs(sx / sy - 1) > .01:
+            return self.atlas
+        x0, y0, x1, y1 = self.projection["sourceBounds"]
+        box = (x0 * sx, y0 * sy, min(original.width, (x1 + 1) * sx),
+               min(original.height, (y1 + 1) * sy))
+        crop_extent = np.array([box[2] - box[0], box[3] - box[1]])
+        crop_size = tuple(np.maximum(1, np.rint(crop_extent * min(1., 2048 / crop_extent.max()))).astype(int))
+        photo = original.resize(crop_size, Image.Resampling.LANCZOS, box=box)
+        low = photo.resize(self.atlas.size, Image.Resampling.LANCZOS)
+        clean = np.asarray(self.atlas, dtype=np.int16)
+        difference = np.max(np.abs(clean - np.asarray(low)), axis=2)
+        # Keep inpainted highlights, silhouettes and hole boundaries out of the detail layer.
+        clearance = distance_transform_edt(np.pad(self.mask, 1))[1:-1, 1:-1]
+        weight = np.clip((clearance - 2) / 3, 0, 1) * np.clip((30 - difference) / 24, 0, 1)
+        weight = Image.fromarray(np.uint8(255 * weight)).resize(crop_size, Image.Resampling.BILINEAR)
+        resample = Image.Resampling.BICUBIC
+        cleaned = np.asarray(self.atlas.resize(crop_size, resample), dtype=np.float32)
+        measured = np.asarray(photo, dtype=np.float32)
+        if relief:
+            # Recover broad, faint incised lines without restoring the photographed
+            # cavity, directional shading or the strong specular spot.
+            luma = measured @ np.array([.2126, .7152, .0722], dtype=np.float32)
+            smooth = gaussian_filter(luma, .85)
+            band = smooth - gaussian_filter(luma, max(2.4, luma.shape[0] * .010))
+            border = Image.fromarray(np.float32(np.clip((clearance - 4) / 7, 0, 1))).resize(crop_size, resample)
+            row = np.linspace(0, 1, len(luma))
+            body = np.clip((row - .20) / .10, 0, 1) * np.clip((.93 - row) / .08, 0, 1)
+            strong = gaussian_filter(np.float32((np.abs(band) > 9) | (luma > 220)), 1.7)
+            signal = np.clip(2.5 * band, -13, 13) * (1 - np.clip(strong * 2, 0, 1))
+            restored = cleaned + (signal * np.clip(np.asarray(border), 0, 1) * body[:, None])[:, :, None]
+            return Image.fromarray(np.uint8(np.clip(np.rint(restored), 0, 255)))
+        # Transfer the cleaned color at preview scale and retain the original's
+        # registered line work. The protected regions keep their cleaned texels.
+        radius = max(1., min(np.asarray(crop_size) / self.atlas.size) * .96)
+        correction = gaussian_filter(cleaned - measured, (radius, radius, 0))
+        restored = cleaned + (measured + correction - cleaned) * (np.asarray(weight)[:, :, None] / np.float32(255))
+        return Image.fromarray(np.uint8(np.clip(np.rint(restored), 0, 255)))
 
     def build_mesh(self):
         mask = Image.fromarray(self.mask)

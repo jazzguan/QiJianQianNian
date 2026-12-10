@@ -199,7 +199,7 @@ def _has_side_notch(mask, x, y):
     return False
 
 
-def _foreground(image, diagnosis=None, *, manual_cut=None):
+def _foreground(image, diagnosis=None, *, manual_cut=None, require_intact_outline=True):
     mask, method, warnings = _segment(image)
     cut = None
     if diagnosis is not None:
@@ -235,7 +235,7 @@ def _foreground(image, diagnosis=None, *, manual_cut=None):
     y, x = np.where(mask)
     if np.ptp(y) < 20 or np.ptp(x) < 10 or mask.mean() < .015:
         raise ValueError('器物前景太小，请上传完整入镜的照片')
-    if method in {'U2NetP', 'GrabCut'} and _has_side_notch(mask, x, y):
+    if require_intact_outline and method in {'U2NetP', 'GrabCut'} and _has_side_notch(mask, x, y):
         raise ValueError('备用分割在器身边缘留下明显缺口。已暂停出模，请启用 BiRefNet 或换用器身边缘清晰的照片。')
     rgba = image.convert('RGBA')
     rgba.putalpha(Image.fromarray(mask.astype(np.uint8) * 255))

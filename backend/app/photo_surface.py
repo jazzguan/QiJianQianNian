@@ -93,7 +93,7 @@ def balance_glaze(crop, mask, safe, info):
     return corrected, clean
 
 
-def remove_specular_highlights(crop, mask, opening=None):
+def remove_specular_highlights(crop, mask, opening=None, *, painted=False):
     """检测并修补瓷器表面的局部镜面高光白斑，把高光控制权交还给实时 PBR 灯光。"""
     body = mask.copy()
     if opening is not None and np.any(opening):
@@ -101,6 +101,18 @@ def remove_specular_highlights(crop, mask, opening=None):
     if body.sum() < 200:
         return crop
     rgb = np.asarray(crop, dtype=np.float32)
+    if painted:
+        # A pale reserve surrounded by dark brushwork also has high local contrast.
+        # Restrict repair to the interior of genuinely clipped, connected white spots.
+        clipped = body & (rgb.min(axis=2) >= 251)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(clipped.astype(np.uint8))
+        areas = stats[:, cv2.CC_STAT_AREA]
+        selected = np.flatnonzero((np.arange(count) > 0) & (areas >= 5)
+                                  & (areas < max(12, body.sum() * .004)))
+        if not len(selected):
+            return crop
+        glare = np.isin(labels, selected).astype(np.uint8)
+        return cv2.inpaint(np.uint8(crop), glare, 2, cv2.INPAINT_TELEA)
     light = rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)
     chroma = np.ptp(rgb, axis=2)
     height, width = mask.shape
@@ -321,8 +333,10 @@ def export_photo_model(mesh,path):
         mesh.export(str(temporary))
         gltf=GLTF2().load_binary(str(temporary))
         for material in gltf.materials:
-            material.extensions={**(material.extensions or {}),'KHR_materials_unlit':{}}
-        gltf.extensionsUsed=list(dict.fromkeys([*(gltf.extensionsUsed or []),'KHR_materials_unlit']))
+            if material.name != 'Photographic ceramic glaze':
+                material.extensions={**(material.extensions or {}),'KHR_materials_unlit':{}}
+        if any('KHR_materials_unlit' in (m.extensions or {}) for m in gltf.materials):
+            gltf.extensionsUsed=list(dict.fromkeys([*(gltf.extensionsUsed or []),'KHR_materials_unlit']))
         gltf.save_binary(str(temporary))
         for retry in range(5):
             try:

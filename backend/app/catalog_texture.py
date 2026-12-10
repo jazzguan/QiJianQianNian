@@ -69,9 +69,10 @@ def _row_extents(surface, spec):
 
 
 def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
-                        side_slope=.0075, side_bounds=None, side_limit=.96):
-    pixels = np.asarray(surface.atlas, dtype=np.float32)
-    photo_height = pixels.shape[0]
+                        side_slope=.0075, side_bounds=None, side_limit=.96,
+                        detail_photo=None, angular_width=None, broad_sides=False, dense_sides=False):
+    pixels = np.asarray(detail_photo if detail_photo is not None else surface.atlas, dtype=np.float32)
+    photo_height, photo_width = surface.mask.shape
     left, right = _row_extents(surface, spec)
     depth = np.linspace(0, photo_height - 1, size)
     row = depth
@@ -94,12 +95,14 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
     def sample(fraction, midpoint=center, half_width=radius):
         x = midpoint + half_width * fraction
         y = np.broadcast_to(row[:, None], x.shape)
+        x = (x + .5) * (pixels.shape[1] / photo_width) - .5
+        y = (y + .5) * (pixels.shape[0] / photo_height) - .5
         return np.stack([
             map_coordinates(channel, [y, x], order=1, mode='nearest')
             for channel in np.moveaxis(pixels, -1, 0)
         ], axis=-1)
 
-    angles = np.linspace(0, 360, size)
+    angles = np.linspace(0, 360, angular_width or size)
     atlas = sample(np.sin(np.radians(angles)))
     side_center, side_radius = center, radius
     if side_bounds is not None:
@@ -114,8 +117,22 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
         rear = offset[side] > 19
         # One continuous photograph strip crosses each side. Its detail is
         # sampled at a steady rate, even at the point tangent to the camera.
-        patch = sample(direction * np.minimum(side_limit, .67 + side_slope * offset[side]),
+        local = offset[side]
+        strip = .67 + side_slope * local
+        if detail_photo is not None:
+            # A clipped strip repeats one source column across a wedge of the vessel.
+            # Reserve the full strip inside the body, keeping the sampling rate constant.
+            strip -= max(0., strip.max() - side_limit)
+        patch = sample(direction * np.minimum(side_limit, strip),
                        side_center, side_radius)
+        if dense_sides:
+            # A single, nearly arc-length strip carries the dense brushwork.
+            # Avoid superimposing two sets of high-contrast petals in the core.
+            even_strip = np.interp(local, [-43, -23, 23, 43], [-.57, -.22, .63, .92])
+            denser = sample(direction * even_strip, side_center, side_radius)
+            effective_height = depth / (photo_height - 1)
+            body = np.minimum((effective_height - .36) / .10, (.91 - effective_height) / .085).clip(0, 1)
+            patch += (denser - patch) * (body**2 * (3 - 2 * body))[:, None, None]
         original = atlas[:, side]
         original_low = gaussian_filter(original, (7, 10, 0))
         patch_low = gaussian_filter(patch, (7, 10, 0))
@@ -129,6 +146,19 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
             a_low, b_low = original_low[:, overlap], patch_low[:, overlap]
             detail = a - a_low + (b - b_low - a + a_low) * pattern_weight
             patch[:, overlap] = a_low + (b_low - a_low) * tone_weight + detail
+        if broad_sides:
+            # A wider strip reads more of the source landscape around 90°,
+            # while the old chart still anchors the front/back silhouettes.
+            wider = np.interp(local, [-26,26], [-.60,side_limit-.045])
+            transition = np.clip((34 - np.abs(local)) / 15, 0, 1)
+            transition = (transition**2 * (3 - 2 * transition))[None, :, None]
+            # Keep the broad landscape variation on the belly. A narrow
+            # neck or a gilded foot is better continued along its own edge.
+            body_fade = np.minimum((depth / (photo_height - 1) - .46) / .11,
+                                   (.86 - depth / (photo_height - 1)) / .08).clip(0, 1)
+            transition = transition * (body_fade**2 * (3 - 2 * body_fade))[:,None,None]
+            variation = sample(direction * wider, side_center, side_radius)
+            patch += (variation - patch) * transition
         atlas[:, side] = patch
     return Image.fromarray(np.clip(np.rint(atlas), 0, 255).astype(np.uint8))
 

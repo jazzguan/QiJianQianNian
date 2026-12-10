@@ -1,0 +1,34 @@
+[
+  {
+    "name": "大英博物馆中国陶瓷展厅手册 · 永乐甜白瓷",
+    "url": "https://www.britishmuseum.org/sites/default/files/2021-05/large_print_guide_room_95_chinese_ceramics.pdf#page=42",
+    "institution": "大英博物馆",
+    "categories": ["梅瓶", "瓶"],
+    "dynasties": ["明"],
+    "excerpt": "第 40 展柜的永乐甜白梅瓶与僧帽壶产自景德镇。手册指出，甜白器的胎土含有较多高岭土，釉中石灰石的比例降低，烧成温度可高于更早的白瓷。"
+  },
+  {
+    "name": "大英博物馆中国陶瓷展厅手册 · 莲子碗",
+    "url": "https://www.britishmuseum.org/sites/default/files/2021-05/large_print_guide_room_95_chinese_ceramics.pdf#page=44",
+    "institution": "大英博物馆",
+    "categories": ["碗"],
+    "dynasties": ["明"],
+    "excerpt": "第 42 展柜说明，莲子碗的外形出现于永乐时期。永乐、宣德时期的景德镇工匠都用这种器形制作白瓷碗与釉下青花碗。"
+  },
+  {
+    "name": "东西方：中国外销瓷",
+    "url": "https://www.metmuseum.org/zh/essays/east-and-west-chinese-export-porcelain",
+    "institution": "大都会艺术博物馆",
+    "categories": ["壶", "执壶", "盘", "杯", "罐"],
+    "dynasties": ["明", "清"],
+    "excerpt": "馆方研究指出，欧洲市场对熟悉的日用器形需求增加后，一些杯、壶与烛台的样式通过送去的模型由中国瓷工仿制。该过程有外销贸易研究支持，适用对象要结合单件编目确定。"
+  },
+  {
+    "name": "器形的跨文化流动",
+    "url": "https://www.metmuseum.org/perspectives/shapes-of-things",
+    "institution": "大都会艺术博物馆",
+    "categories": ["鼎", "炉", "香炉", "罐"],
+    "dynasties": ["宋", "元", "明", "清"],
+    "excerpt": "馆方文章梳理了鼎的三足、双耳与圆腹构造，并指出这种器形后来也见于陶瓷和金属器，部分作品用作香炉。跨材质形制相近时，仍需用途与编目证据来判断具体器物。"
+  }
+]

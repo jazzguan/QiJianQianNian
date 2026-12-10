@@ -3,26 +3,19 @@ import { useAuth } from "../../stores/Platform";
 
 const links = [
   { to: "/", label: "首页", end: true },
-  { to: "/library", label: "文物库", end: false },
-  { to: "/reconstruction", label: "三维复原", end: false },
-  { to: "/fingerprint", label: "形制检索", end: false },
-  { to: "/quality", label: "质量评分", end: false },
-  { to: "/timeline", label: "历史演化", end: false },
-  { to: "/comparison", label: "形态对比", end: false },
-  { to: "/ai-explain", label: "AI讲解", end: false },
-  { to: "/learning", label: "学习中心", end: false },
-  // 内部实验记录：多引擎选型证据，答辩时按需进入，不占一级导航。
-  { to: "/engine-compare", label: "引擎对比", end: false, hidden: true },
+  { to: "/shape-reconstruction", label: "三维重建", end: false },
+  { to: "/shape-space", label: "器型图谱", end: false },
+  { to: "/shape-evolution", label: "演化对比", end: false },
+  { to: "/shape-learning", label: "形制练习", end: false },
 ];
 
-// 手机底部栏只放六个一级入口，形制检索与质量评分从重建结果页进入。
-const mobileLinks = links.filter(
-  (link) =>
-    !link.hidden &&
-    link.to !== "/ai-explain" &&
-    link.to !== "/fingerprint" &&
-    link.to !== "/quality",
-);
+const mobileLinks = [
+  { to: "/", label: "首页", end: true },
+  { to: "/shape-reconstruction", label: "重建", end: false },
+  { to: "/shape-space", label: "图谱", end: false },
+  { to: "/shape-evolution", label: "对比", end: false },
+  { to: "/shape-learning", label: "练习", end: false },
+];
 
 export function Navbar() {
   const { user } = useAuth();
@@ -35,12 +28,12 @@ export function Navbar() {
               器见千年
             </span>
             <span className="hidden text-xs tracking-[0.2em] text-ink-soft sm:inline">
-              瓷器智能学习与演化分析
+              陶瓷形制学习
             </span>
           </NavLink>
 
           <nav className="hidden items-center gap-5 lg:flex lg:flex-wrap">
-            {links.filter((l) => !l.hidden).map((l) => (
+            {links.map((l) => (
               <NavLink
                 key={l.to}
                 to={l.to}
@@ -89,13 +82,7 @@ export function Navbar() {
             }
           >
             <span className="mobile-bottom-dot" />
-            <span>
-              {link.label
-                .replace("三维", "")
-                .replace("历史", "")
-                .replace("形态", "")
-                .replace("中心", "")}
-            </span>
+            <span>{link.label}</span>
           </NavLink>
         ))}
       </nav>

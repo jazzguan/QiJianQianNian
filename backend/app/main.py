@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
+import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
@@ -28,6 +29,8 @@ from .fingerprint_routes import router as fingerprint_router
 from .morphology_routes import router as morphology_router
 from .multiview_routes import router as multiview_router
 from .platform_routes import current_user, inspect_image, require_user, router as platform_router
+from .profile_routes import router as profile_router
+from .profile_study import router as study_router
 from .providers import ProviderError, provider_status
 from .quality import quality_report
 from .quality_routes import router as quality_router
@@ -43,6 +46,8 @@ app.include_router(morphology_router)
 app.include_router(multiview_router)
 app.include_router(quality_router)
 app.include_router(platform_router)
+app.include_router(profile_router)
+app.include_router(study_router)
 (storage.DATA_DIR / 'images').mkdir(exist_ok=True)
 app.mount('/media', StaticFiles(directory=storage.DATA_DIR / 'images'), name='media')
 app.add_middleware(CORSMiddleware, allow_origins=[
@@ -154,11 +159,8 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
                 export_photo_model(full_mesh, Path(config.OUTPUT_DIR) / f'{task_id}.glb')
                 heatmap.export(str(Path(config.OUTPUT_DIR) / f'{task_id}.heatmap.glb'))
                 update(task_id, stage='评估重建质量', progress=92)
-                from .front_surface import FrontSurface as _QualitySurface
-                with Image.open(io.BytesIO(image_bytes)) as image:
-                    quality_surface = _QualitySurface(image)
-                quality = quality_report(flat_mesh, mask=quality_surface.mask,
-                                         silhouette_width=quality_surface.width,
+                quality = quality_report(flat_mesh, mask=artifacts.silhouette,
+                                         silhouette_width=artifacts.silhouette_width,
                                          uncertainty=uncertainty, engine=engine)
                 update(task_id, stage='写入浏览模型', progress=96)
                 export_photo_model(full_mesh, Path(config.OUTPUT_DIR) / f'{task_id}.preview.glb')
@@ -195,7 +197,24 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
                                      daemon=True).start()
                 return
 
-            mesh, engine = reconstruct(image_bytes,lambda stage,value: update(task_id,stage=stage,progress=value),engine=engine)
+            foreground = reflection_cut = None
+
+            def prepare_hunyuan_image():
+                from .image_purifier import _foreground, encode_image
+
+                nonlocal foreground, reflection_cut
+                update(task_id, stage='提取器物前景并检测倒影', progress=28)
+                with Image.open(io.BytesIO(image_bytes)) as image:
+                    image.thumbnail((1600, 1600))
+                    foreground, _, _, reflection_cut = _foreground(
+                        image, {}, require_intact_outline=False,
+                    )
+                return encode_image(foreground.crop(foreground.getbbox()), 'PNG')
+
+            mesh, engine = reconstruct(
+                image_bytes, lambda stage, value: update(task_id, stage=stage, progress=value),
+                engine=engine, prepare_hunyuan_image=prepare_hunyuan_image,
+            )
             MODEL_LOADED = True
             if engine == 'hunyuan':
                 mesh = drop_degenerate_components(mesh)
@@ -207,25 +226,23 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
             if engine == 'hunyuan':
                 from .front_surface import FrontSurface
                 from .upload_surface import (
-                    UPLOAD_SURFACE_VERSION, find_opening, fit_opening,
+                    UPLOAD_SURFACE_VERSION, find_opening, fit_opening, polish_opening,
                     upload_exterior_atlas, upload_texture,
                 )
-                from .upload_topology import preview_preserves_openings, refine_upload_topology
-                try:
-                    with Image.open(io.BytesIO(image_bytes)) as image:
-                        surface = FrontSurface(image)
-                    aligned = surface.align_mesh(mesh)
-                except ValueError:
-                    pass
+                from .upload_topology import preview_preserves_openings, quick_handle_band, refine_upload_topology
+                surface = FrontSurface(foreground, np.asarray(foreground.getchannel('A')) > 128)
+                aligned = surface.align_mesh(mesh)
             if surface is not None:
                 if aligned is not None:
                     mesh = aligned
+                handle_band = quick_handle_band(surface)
                 mesh, mouth, mouth_status, mouth_source, handle_openings = refine_upload_topology(
-                    mesh, surface, requested_mouth,
+                    mesh, surface, requested_mouth, handle_band=handle_band,
                 )
                 if mouth is not None:
                     mesh = fit_opening(mesh, surface, mouth)
                     mouth = find_opening(mesh) or mouth
+                    mesh, mouth = polish_opening(mesh, mouth)
                 projection = {
                     **surface.projection, 'version': UPLOAD_SURFACE_VERSION,
                     'geometry': 'photo-aligned',
@@ -235,8 +252,13 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
                 }
                 if mouth is not None:
                     projection['method'] += '与器口独立贴图'
-                exterior = upload_exterior_atlas(surface)
-                texture_mesh = lambda target: upload_texture(target, surface, mouth, exterior)
+                if reflection_cut is not None:
+                    projection['reflectionCut'] = reflection_cut
+                with Image.open(io.BytesIO(image_bytes)) as original:
+                    detail = surface.texture_from_original(original)
+                exterior = upload_exterior_atlas(surface, handle_band=handle_band, detail_photo=detail)
+                texture_mesh = lambda target: upload_texture(target, surface, mouth, exterior, handle_band=handle_band,
+                                                            detail_photo=detail)
                 model_method = 'Hunyuan3D 精细重建 · 照片轮廓校正'
             else:
                 with Image.open(io.BytesIO(image_bytes)) as image:
@@ -247,7 +269,9 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
             # 在拓扑保护下压到 12 万面，轮廓几乎不变，加载和显存都明显轻。
             if len(mesh.faces) > 120_000:
                 update(task_id,stage='简化冗余网格',progress=80)
-                mesh = reduce_faces(mesh)
+                reduced = reduce_faces(mesh)
+                if surface is None or preview_preserves_openings(reduced, surface, handle_openings, mouth is not None):
+                    mesh = reduced
             update(task_id,stage='生成可观测性热力图',progress=82)
             uncertainty = vertex_uncertainty(mesh)
             heatmap = make_heatmap_mesh(mesh,uncertainty)
@@ -354,7 +378,8 @@ async def _read_reconstruction_image(file, height):
     try:
         image = Image.open(io.BytesIO(image_bytes))
         if image.width*image.height>25_000_000: raise HTTPException(413,'图片像素过大')
-        image = ImageOps.exif_transpose(image).convert('RGB'); image.thumbnail((1600,1600))
+        image = ImageOps.exif_transpose(image).convert('RGB')
+        image.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
     except (UnidentifiedImageError,OSError,Image.DecompressionBombError): raise HTTPException(422,'无法读取图片') from None
     output = io.BytesIO()
     image.save(output, format='JPEG', quality=94, subsampling=0)
@@ -679,6 +704,11 @@ def model_file(task_id: str,filename: str,request: Request,ticket: str=''):
 
 
 _LEGACY_FILES = {'mesh.glb':'.glb', 'heatmap.glb':'.heatmap.glb', 'preview.glb':'.preview.glb', 'image.jpg':'.jpg'}
+_FRONTEND_PAGES = {
+    '', 'library', 'learning', 'auth', 'reconstruction', 'multiview', 'timeline', 'comparison', 'fingerprint',
+    'quality', 'engine-compare', 'ai-explain', 'shape-reconstruction', 'shape-space', 'shape-evolution',
+    'shape-learning', 'shape-lab', 'shape-study',
+}
 
 
 def _is_agent_asset(filename):
@@ -692,7 +722,7 @@ def frontend(page:str):
     target=(dist/page).resolve()
     if not target.is_relative_to(dist.resolve()):raise HTTPException(404,'页面不存在')
     entry = dist / 'index.html'
-    if target == entry or not target.is_file() and page.split('/')[0] in ['', 'library', 'learning', 'auth', 'reconstruction', 'multiview', 'timeline', 'comparison', 'fingerprint', 'quality', 'engine-compare', 'ai-explain']:
+    if target == entry or (not target.is_file() and page.split('/')[0] in _FRONTEND_PAGES):
         if entry.is_file():
             if os.getenv('QJQN_OFFLINE_DEMO') == '1':
                 html = re.sub(r'<!--\s*QJQN_REMOTE_FONTS_START\s*-->.*?<!--\s*QJQN_REMOTE_FONTS_END\s*-->',

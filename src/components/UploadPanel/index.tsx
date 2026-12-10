@@ -202,7 +202,7 @@ export function UploadPanel({
             {
               value: "lathe" as const,
               title: "旋转体车削（推荐）",
-              detail: "几何精确、1 秒可度量",
+              detail: "按照片轮廓还原器形",
               hint: "去高光、内腔隔离与三色证据",
             },
             {

@@ -173,7 +173,7 @@ def _references(task_id, version, original, diagnosis, engine, multiview, instru
     }
 
 
-def _generate(task_id, version, engine, front, views, raw=None, refine=False, diagnosis=None):
+def _generate(task_id, version, engine, front, views, raw=None, refine=False, diagnosis=None, texture_source=None):
     def progress(stage, value):
         _change(task_id, refine, stage=stage, progress=42 + round(value * .33))
 
@@ -201,6 +201,43 @@ def _generate(task_id, version, engine, front, views, raw=None, refine=False, di
         mesh.update_faces(valid_faces)
         mesh.remove_unreferenced_vertices()
     mesh = remove_dangling_triangles(mesh)
+    if engine == 'hunyuan' and raw is None:
+        from .upload_body import round_upload_body
+        from .upload_surface import find_opening, polish_opening, round_photographed_lip, upload_texture
+        from .upload_topology import (
+            _handle_holes, photo_lip, quick_handle_band, refine_upload_topology, visible_handle_holes,
+        )
+
+        handle_band = quick_handle_band(surface)
+        evidence = diagnosis or {}
+        mouth_mode = evidence.get('mouthMode', 'auto')
+        if mouth_mode == 'auto':
+            observed = evidence.get('mouthObservation')
+            if observed in ('open', 'covered'):
+                mouth_mode = observed
+            elif photo_lip(surface).status == 'open':
+                mouth_mode = 'open'
+                if diagnosis is not None:
+                    diagnosis['mouthObservation'] = 'open'
+        if handle_band is not None or mouth_mode != 'auto':
+            mesh, mouth, _, _, _ = refine_upload_topology(mesh, surface, mouth_mode, handle_band=handle_band)
+        else:
+            mouth = find_opening(mesh)
+        if handle_band is not None and not (evidence.get('flatProfile') or evidence.get('sideEvidence')):
+            rounded = round_upload_body(mesh, surface)
+            if rounded is not mesh:
+                holes = _handle_holes(surface, photo_lip(surface))
+                after = visible_handle_holes(rounded, surface, holes)
+                before = visible_handle_holes(mesh, surface, holes)
+                new_mouth = find_opening(rounded)
+                if all(not was_open or remains_open for was_open, remains_open in zip(before, after)) and (
+                    (mouth is None) == (new_mouth is None)
+                ):
+                    mesh, mouth = rounded, new_mouth
+        mesh, mouth = polish_opening(mesh, mouth)
+        mesh, mouth = round_photographed_lip(mesh, surface, mouth, handle_band=handle_band, diagnosis=evidence)
+        detail = surface.texture_from_original(texture_source) if texture_source is not None else surface.atlas
+        return trimesh.Scene(upload_texture(mesh, surface, mouth, handle_band=handle_band, detail_photo=detail))
     return surface.texture_scene(mesh, diagnosis) if diagnosis is not None else trimesh.Scene(surface.texture(mesh))
 
 
@@ -389,6 +426,15 @@ def _repair_mouth(task_id, scene, base, refs, evidence_surface, diagnosis, engin
         metrics = checked[0]['measurements']
         if metrics['mouthState'] != 'open' or checked[0]['actions'].keys() & actions.keys():
             raise ValueError('俯视复核未确认修复有效')
+        if evidence_surface is not None:
+            from .upload_topology import _handle_holes, photo_lip, visible_handle_holes
+
+            holes = _handle_holes(evidence_surface, photo_lip(evidence_surface))
+            if holes:
+                before = visible_handle_holes(scene.to_geometry(), evidence_surface, holes)
+                after = visible_handle_holes(checked[3], evidence_surface, holes)
+                if any(seen and not kept for seen, kept in zip(before, after)):
+                    raise ValueError('器口修复遮住了原有耳孔')
     except (ValueError, OSError) as exc:
         _trace(task_id, 'retry', '器口安全复核', 94, f'{exc}，保留原版')
         return None
@@ -478,7 +524,8 @@ def run_pipeline(task_id, original, baseline=False, side_photo=None):
                 record_glaze_evidence(diagnosis, evidence_surface.glaze)
                 _change(task_id, diagnosis=diagnosis)
             try:
-                scene = _generate(task_id, 'v1', engine, front, views, raw=original if baseline else None, diagnosis=diagnosis)
+                scene = _generate(task_id, 'v1', engine, front, views, raw=original if baseline else None, diagnosis=diagnosis,
+                                  texture_source=None if refs.get('editedFront') else original_image)
             except ProviderError as exc:
                 if baseline or not cloud or task['engine'] != 'auto':
                     raise
@@ -489,7 +536,8 @@ def run_pipeline(task_id, original, baseline=False, side_photo=None):
                 _change(task_id, resolvedEngine=engine)
                 _trace(task_id, 'generate', '本地兜底', 70, f'{str(exc)[:120]}，转用 {engine}')
                 refs = {**refs, 'multiviewUrls': {}}
-                scene = _generate(task_id, 'v1', engine, front, {}, diagnosis=diagnosis)
+                scene = _generate(task_id, 'v1', engine, front, {}, diagnosis=diagnosis,
+                                  texture_source=None if refs.get('editedFront') else original_image)
             assessed = _critique(task_id, 'v1', scene, evidence_surface, diagnosis, engine, original_image, False, use_vision=use_vision)
             best = _publish_version(task_id, 'v1', None, 'initial', scene, assessed, refs, started)
             best_assessed = assessed
@@ -521,7 +569,8 @@ def run_pipeline(task_id, original, baseline=False, side_photo=None):
                 try:
                     if redraw:
                         front, views, refs = _references(task_id, version, original, diagnosis, engine, task['enableMultiview'], redraw, manual_cut=manual_cut)
-                        scene = _generate(task_id, version, engine, front, views, diagnosis=diagnosis)
+                        scene = _generate(task_id, version, engine, front, views, diagnosis=diagnosis,
+                                          texture_source=None if refs.get('editedFront') else original_image)
                     if actions:
                         scene = refine_scene(scene, actions)
                     assessed = _critique(task_id, version, scene, evidence_surface, diagnosis, engine, original_image, False, use_vision=use_vision)
@@ -626,7 +675,8 @@ def run_refinement(task_id, plan, instruction, operation_id, visual_review=False
             if route == 'deep':
                 front, views, refs = _references(task_id, version, original, diagnosis, engine, True, plan.redraw_prompt, operation_id,
                                                 manual_cut=task.get('reflectionCutOverride'))
-                scene = _generate(task_id, version, engine, front, views, refine=operation_id, diagnosis=diagnosis)
+                scene = _generate(task_id, version, engine, front, views, refine=operation_id, diagnosis=diagnosis,
+                                  texture_source=None if refs.get('editedFront') else original_image)
             else:
                 scene = trimesh.load_scene(artifact_dir(task_id) / f"{parent['id']}.glb", process=False)
             if actions:

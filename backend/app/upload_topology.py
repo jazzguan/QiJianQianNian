@@ -4,11 +4,13 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 import trimesh
-from scipy.ndimage import binary_fill_holes, gaussian_filter, label
+from scipy.ndimage import gaussian_filter
 from skimage.measure import marching_cubes
 
 from .config import DISPLAY_HEIGHT
-from .upload_handles import photographed_handle_band, trim_handle_copies
+from .quality import section_width_profile
+from .upload_body import photo_profile
+from .upload_handles import find_handle_holes, photographed_handle_band, trim_handle_copies
 from .upload_surface import find_opening
 
 
@@ -65,17 +67,8 @@ def photo_lip(surface):
 
 def _handle_holes(surface, lip):
     mask = surface.mask
-    h, w = mask.shape
-    holes, count = label(binary_fill_holes(mask) & ~mask)
-    center = (lip.center / surface.width + .5) * (w - 1)
-    result = []
-    for index in range(1, count + 1):
-        ys, xs = np.where(holes == index)
-        if (len(ys) >= max(20, .00045 * h * w) and np.ptp(ys) >= .024 * h
-                and np.ptp(xs) >= .025 * w and ys.min() > .045 * h
-                and ys.max() < .46 * h and abs(xs.mean() - center) > .065 * w):
-            result.append((ys, xs))
-    return result
+    center = (lip.center / surface.width + .5) * (mask.shape[1] - 1)
+    return find_handle_holes(mask, center)
 
 
 def visible_handle_holes(mesh, surface, holes):
@@ -182,15 +175,32 @@ def _reshape_mouth(field, mesh, lip, mouth, status, x, y, z, step):
     distance = np.hypot((x[:, None] - lip.center) / lip.radius, (z - center_z) / z_radius)
     scale = min(lip.radius, z_radius)
     if status == "open":
-        length = np.clip(1.9 * lip.radius, 2.7, 8)
-        # A steep photo projection can pinch or split the old top cross
-        # section. Restore a continuous lip at the measured mouth width.
-        collar_depth = np.clip(.38 * lip.radius, 1.05, 2.6)
-        collar = np.minimum((1 - distance) * scale,
+        length = np.clip(2.65 * lip.radius, 2.7, 14)
+        # Close small gaps at the rim without replacing the flare below it.
+        collar_depth = np.clip(.17 * lip.radius, .68, 1.25)
+        collar_radius = 1 - .22 * np.clip(depth / collar_depth, 0, 1)
+        collar = np.minimum((collar_radius[:, None, None] - distance) * scale,
                             np.minimum(depth, collar_depth - depth)[:, None, None])
         np.maximum(field, collar, out=field)
-        # Round the bottom of the estimated recess and leave room for the lip.
-        inner = .73 * np.sqrt(np.maximum(1 - (np.maximum(depth, 0) / length)**2, 0))
+        # A fixed-width bore can cut through a flared lip's narrower neck.
+        # Fit a continuous bore to the actual section at every depth.
+        sampled = np.flatnonzero((depth >= 1.6 * step) & (depth < length))
+        if not sampled.size:
+            return
+        clearance = np.min(
+            np.where(field[sampled] <= 0, distance[None, :, :], np.inf), axis=(1, 2),
+        )
+        max_radius = np.clip(clearance - max(.10, 2.3 * step / scale), 0, .89)
+        constrictions = np.flatnonzero(max_radius[::-1] < .16)
+        if constrictions.size and constrictions[0] > 0:
+            length = min(length, depth[sampled[::-1][constrictions[0] - 1]])
+        # Blur can enlarge a cross-section. Use the smoothed value only where
+        # it narrows the bore, so it still stays within the measured wall.
+        smoothed = np.minimum(max_radius, gaussian_filter(max_radius, 1.4))
+        safe_radius = np.interp(depth, depth[sampled][::-1], smoothed[::-1], left=.88)
+        inner = np.minimum(safe_radius, .88 * np.sqrt(
+            np.maximum(1 - (np.maximum(depth, 0) / length)**2, 0),
+        ))
         carve = np.minimum((inner[:, None, None] - distance) * scale,
                            (length - depth)[:, None, None])
         np.minimum(field, -carve, out=field)
@@ -203,7 +213,43 @@ def _reshape_mouth(field, mesh, lip, mouth, status, x, y, z, step):
 
 def quick_handle_band(surface):
     lip = photo_lip(surface)
-    return photographed_handle_band(surface, _handle_holes(surface, lip), lip)
+    center = (lip.center / surface.width + .5) * (surface.mask.shape[1] - 1)
+    return photographed_handle_band(surface.mask, find_handle_holes(surface.mask, center), center)
+
+
+def _fit_paired_ear_mesh(mesh, surface, band):
+    """Keep the generated body and rebuild only the photographed pair of ears."""
+    from .lathe_engine import _build_ear_mesh, _extract_body_and_attachments
+
+    height, width = surface.mask.shape
+    axis, radius, attachments = _extract_body_and_attachments(surface.mask)
+    ears = _build_ear_mesh(attachments, width, height, (width - 1) / 2)
+    if ears is None:
+        return None
+    if len(ears.faces) > 16000:
+        reduced = ears.simplify_quadric_decimation(face_count=16000)
+        if reduced.is_watertight and reduced.euler_number == ears.euler_number:
+            ears = reduced
+
+    vertices = mesh.vertices.copy()
+    x, y, z = vertices.T
+    rows = np.arange(height)
+    photo_y = (1 - y / DISPLAY_HEIGHT) * (height - 1)
+    _, _, weight = band.at_height(y)
+    left, right = [np.interp(photo_y, rows, edge) for edge in photo_profile(surface).T]
+    radius = np.interp(photo_y, rows, radius) * surface.width / (width - 1)
+    center = (axis / (width - 1) - .5) * surface.width
+    scale_x = np.clip(2 * radius / np.maximum(right - left, .05), .45, 1)
+    x += weight * (center + (x - (left + right) / 2) * scale_x - x)
+    depth = section_width_profile(mesh.vertices, 2)
+    if depth is not None:
+        section_depth = np.interp(y / DISPLAY_HEIGHT, *depth)
+        scale_z = np.clip(2 * radius / np.maximum(section_depth, .05), .55, 1)
+        z *= 1 - weight * (1 - scale_z)
+
+    body = mesh.copy()
+    body.vertices = vertices
+    return trimesh.util.concatenate([body, ears])
 
 
 def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None):
@@ -225,6 +271,15 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     if not missing and not repair_mouth and handle_band is None:
         return mesh, mouth, status, evidence, sum(present)
 
+    def fallback():
+        if missing and handle_band is not None:
+            attached = _fit_paired_ear_mesh(mesh, surface, handle_band)
+            if attached is not None and all(visible_handle_holes(attached, surface, holes)):
+                kept_status = 'unknown' if repair_mouth else status
+                kept_evidence = 'uncertain' if repair_mouth else evidence
+                return attached, mouth, kept_status, kept_evidence, len(holes)
+        return mesh, mouth, "unknown", "uncertain", sum(present)
+
     step = max(.137, mesh.extents.max() / 235, surface.width / 235)
     mn, mx = mesh.bounds
     x = np.arange(min(mn[0], -surface.width / 2) - 3 * step, max(mx[0], surface.width / 2) + 3 * step, step)
@@ -244,7 +299,7 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
         _reshape_mouth(field, mesh, lip, mouth, status, x, y, z, step)
     gaussian_filter(field, .66, output=field)
     if field.max() <= step * .07:
-        return mesh, mouth, "unknown", "uncertain", sum(present)
+        return fallback()
     points, faces, _, _ = marching_cubes(field, level=step * .07, allow_degenerate=False)
     yy, xx, zz = points.T
     created = trimesh.Trimesh(
@@ -252,22 +307,30 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     )
     parts = created.split(only_watertight=False, repair=False)
     if not parts:
-        return mesh, mouth, "unknown", "uncertain", sum(present)
+        return fallback()
     created = max(parts, key=lambda part: len(part.faces))
+    if created.extents[1] < .90 * mesh.extents[1]:
+        return fallback()
     created.fix_normals()
     created.vertices[:, 1] -= created.bounds[0, 1]
     created.vertices[:, 1] *= DISPLAY_HEIGHT / created.extents[1]
-    trimmed = created.simplify_quadric_decimation(face_count=70000 if len(mesh.faces) < 65000 else 110000)
-    if trimmed.is_watertight and trimmed.euler_number == created.euler_number:
-        created = trimmed
-    mouth = find_opening(created)
-    if status != "unknown" and (mouth is not None) != (status == "open"):
-        status, evidence = "unknown", "uncertain"
+    target_faces = 70000 if len(mesh.faces) < 65000 else 110000
+    if len(created.faces) > target_faces:
+        trimmed = created.simplify_quadric_decimation(face_count=target_faces)
+        if trimmed.is_watertight and trimmed.euler_number == created.euler_number:
+            created = trimmed
     restored = sum(visible_handle_holes(created, surface, holes))
     # A new handle can add a through-hole. Explicit handle-band rebuilding can
     # also recover depth-wise holes already visible in the frontal projection.
     extra_holes = restored if handle_band is not None else max(0, restored - sum(present))
     damaged = mesh.is_watertight and created.euler_number < mesh.euler_number - 2 * extra_holes
     if not created.is_watertight or restored < sum(present) or damaged:
-        return mesh, find_opening(mesh), "unknown", "uncertain", sum(present)
-    return created, mouth, status, evidence, restored
+        return fallback()
+    if missing and handle_band is not None and restored < len(holes):
+        locally_repaired = fallback()
+        if locally_repaired[4] > restored:
+            return locally_repaired
+    created_mouth = find_opening(created)
+    if status != "unknown" and (created_mouth is not None) != (status == "open"):
+        status, evidence = "unknown", "uncertain"
+    return created, created_mouth, status, evidence, restored
