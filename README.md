@@ -62,24 +62,22 @@ Copy-Item backend/.env.example backend/.env
 ./scripts/fetch_weights.ps1
 ```
 
-上面最后一条会把三个引擎的源码和权重一次装齐（也可以分步：`python backend/setup_triposr.py` 只装 TripoSR 源码，权重第一次重建时自动下）。
+最后一条下载 Hunyuan3D-2mini 的形状权重和 Meshroom 便携版。
 
 ### 模型权重与 Meshroom
 
-仓库不放权重：TripoSR 约 1.6GB、Hunyuan3D-2mini 约 3.6GB、Meshroom 便携版约 2.6GB，合计十几 GB，GitHub 单文件上限 100MB，放不进仓库。三者都有公开下载源，`./scripts/fetch_weights.ps1` 会按顺序补齐，已存在的自动跳过：
+Hunyuan3D-2mini 权重约 3.6GB，Meshroom 便携版约 2.6GB。`./scripts/fetch_weights.ps1` 按需下载。
 
 | 组件 | 来源 | 落到哪 | 大小 |
 | --- | --- | --- | --- |
-| TripoSR 源码 | GitHub VAST-AI-Research/TripoSR | `backend/TripoSR/` | 约 20MB |
-| TripoSR 权重 | Hugging Face `stabilityai/TripoSR` | `backend/cache/huggingface/` | 约 1.6GB |
 | Hunyuan3D-2mini 形状权重 | Hugging Face `tencent/Hunyuan3D-2mini`，只取 `hunyuan3d-dit-v2-mini` 子目录 | `backend/cache/hf_cache/` | 约 3.6GB |
 | Meshroom 2023.3.0 | GitHub alicevision/Meshroom release | `backend/cache/Meshroom-2023.3.0/` | 约 2.6GB |
 
-默认直连 Hugging Face。国内网络走镜像就加 `-Mirror "https://hf-mirror.com"`；镜像和直连哪个通，按自己网络实测选。下载中断直接重跑，curl 会续传。只装一部分用 `-SkipHunyuan` / `-SkipMeshroom` / `-SkipTripoSR`。
+默认直连 Hugging Face。国内网络走镜像就加 `-Mirror "https://hf-mirror.com"`；镜像和直连哪个通，按自己网络实测选。下载中断直接重跑，curl 会续传。只装一部分用 `-SkipHunyuan` / `-SkipMeshroom`。
 
 同城或同校的话，最省事的是从已装好的机器直接拷 `backend/cache` 整个目录（约 12GB，U 盘十几分钟），比任何网盘都快。
 
-装完启动后端，`/health` 里 `triposrInstalled`、`hunyuanInstalled`、`meshroomInstalled` 三个都为 true 就齐了；缺哪个，页面上对应功能会置灰，不会影响其余部分。
+启动后，用 `/health` 的 `hunyuanInstalled` 和 `meshroomInstalled` 分别检查混元 3D 和环绕建档是否可用。
 
 在 `backend/.env` 填写模型配置。密钥只由后端读取，文件已被 Git 忽略。
 
@@ -91,16 +89,16 @@ Copy-Item backend/.env.example backend/.env
 | GOOGLE_GEMINI_BASE_URL / GEMINI_MODEL / GEMINI_API_KEY | Gemini 模式下的图片识别与馆藏资料翻译 |
 | TRIPOSR_RESOLUTION | 网格提取分辨率，默认 128 |
 | QJQN_DEVICE | `auto` 优先 CUDA，亦可强制设为 `cuda` 或 `cpu` |
-| QJQN_RECONSTRUCTION_ENGINE | `auto` 默认按 TripoSR→InstantMesh 顺序选择；也可显式指定 triposr/sf3d/instantmesh/hunyuan 一种。页面上的快速/精细开关会按请求覆盖这一项 |
+| QJQN_RECONSTRUCTION_ENGINE | `auto` 默认优先使用 Hunyuan3D-2mini，其次使用已配置的云端 InstantMesh。也可显式指定 `hunyuan` 或 `instantmesh` |
 | SF3D_BAKE_RESOLUTION | SF3D 纹理烘焙分辨率，8GB 显存建议 1024 |
 | QJQN_DB_PATH | 可选 SQLite 路径，默认 backend/data/app.sqlite3 |
 
-当前本地可直接跑的是 TripoSR（快速）和 Hunyuan3D-2mini（精细，8GB 显存可跑）；InstantMesh 走云端 Space、需 HF token；SF3D 按团队当前安排暂停接入。各引擎权重均缓存于 `backend/cache`，推理优先使用 CUDA；Windows 等值面提取使用 scikit-image 以避免本地编译扩展。SF3D 若后续启用，其权重需先在 Hugging Face 接受 `stabilityai/stable-fast-3d` 的许可并登录。各方法的客观指标对比见 [benchmark/客观工程指标汇总.md](benchmark/客观工程指标汇总.md)。
+本地单图生成模型为 Hunyuan3D-2mini，使用 NVIDIA CUDA。InstantMesh 是需要 HF token 的云端引擎。Meshroom 用于独立的多图摄影测量。
 
 ## 已接入功能
 
 - 文物库：20 件馆藏，唐、宋、元、明、清各 4 件；名称搜索、朝代与器型筛选、图片、尺寸、馆藏编号、来源与收藏。
-- 三维重建：快速（TripoSR）与精细（Hunyuan3D）两档、器口状态选择、正面轮廓与纹饰校正、可选器型识别、任务进度、取消、完整 GLB 下载以及模型保存与删除。单图结果可以带入环绕建档。
+- 三维重建：本地混元 3D 与智能体重建、器口状态选择、正面轮廓与纹饰校正、可选器型识别、任务进度、取消、完整 GLB 下载以及模型保存与删除。单图结果可以带入环绕建档。
 - 环绕建档（页面 `/multiview`）：上传 2–40 张环绕照片，走 Meshroom 摄影测量得到真实几何与实拍贴图；适合能绕器物一周拍摄的教学标本，展柜内文物仍走单图复原。
 - 多引擎同图对比（页面 `/engine-compare`）：统一不同引擎产物的朝向和尺度，可并排查看几何与同源照片纹理，并比较顶点、面数、几何水密性、欧拉数和 GLB 大小。
 - 历史演化：可拖动时间轴；上传器物按器型和可见特征检索同类馆藏；缺少同类记录时显示空状态。
@@ -127,7 +125,6 @@ Set-Location backend
 # 真实 API 与重建全流程验证（会调用已配置模型服务）
 & "D:\SoftWare\Anaconda\envs\qjqn-gpu\python.exe" live_smoke.py
 # 页面引擎选择闭环：非法引擎应 400，指定引擎产物的 modelMethod 应回显该引擎
-& "D:\SoftWare\Anaconda\envs\qjqn-gpu\python.exe" test_engine_select_api.py 8000 triposr
 ```
 
 `live_smoke.py` 使用独立的 `backend/cache/smoke.sqlite3` 数据库，验证问答、识别、重建、文件访问、保存和对比。

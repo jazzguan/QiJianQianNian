@@ -18,8 +18,6 @@ const ENGINE_OPTIONS: { name: AgentEngine; label: string }[] = [
   { name: "hunyuan_cloud", label: "腾讯云混元 3D Pro" },
   { name: "tripo_cloud", label: "Tripo3D 云端" },
   { name: "hunyuan", label: "本地混元 2mini" },
-  { name: "triposr", label: "本地 TripoSR" },
-  { name: "silhouette", label: "离线轮廓" },
 ];
 
 interface SavedReconstruction {
@@ -48,9 +46,9 @@ export default function Reconstruction() {
     [heatmap, setHeatmap] = useState(false),
     [saved, setSaved] = useState(false),
     [confirmDelete, setConfirmDelete] = useState(false),
-    [mode, setMode] = useState<ReconstructMode>("agentic"),
+    [mode, setMode] = useState<ReconstructMode>("lathe"),
     [agentEngine, setAgentEngine] = useState<AgentEngine>("auto"),
-    [availableEngines, setAvailableEngines] = useState<string[]>(["silhouette"]),
+    [availableEngines, setAvailableEngines] = useState<string[]>([]),
     [multiviewEngines, setMultiviewEngines] = useState<string[]>([]),
     [imageEditing, setImageEditing] = useState(false),
     [enableMultiview, setEnableMultiview] = useState(true),
@@ -76,7 +74,7 @@ export default function Reconstruction() {
       try {
         const response = await fetch(backendEndpoint("/health"));
         const health = await response.json();
-        const state = health.triposrModel as ModelPreloadStatus | undefined;
+        const state = health.hunyuanModel as ModelPreloadStatus | undefined;
         const engines = health.singleImageEngines as
           | { name: string; available: boolean }[]
           | undefined;
@@ -192,7 +190,7 @@ export default function Reconstruction() {
       .catch(() => undefined);
     return () => { ignore = true; };
   }, [current?.porcelain?.id]);
-  async function upload(file: File, mouth: MouthChoice, heightCm?: string, capture?: CaptureEvidence) {
+  async function upload(file: File, mouth: MouthChoice, capture?: CaptureEvidence) {
     setError("");
     const cut = reflectionCut ? Number(reflectionCut) / 100 : undefined;
     if (mode === "agentic" && cut !== undefined && !(cut >= .62 && cut <= .97)) {
@@ -201,7 +199,7 @@ export default function Reconstruction() {
     }
     await startTask(() => mode === "agentic" || (mode === "hunyuan" && capture?.sideImage)
       ? service.reconstructAgentic(file, mode === "hunyuan" ? "hunyuan" : agentEngine, mode === "agentic" && enableMultiview, flatPrior ? "flat" : "auto", cut, capture, mouth)
-      : service.reconstruct(file, mode, mouth, heightCm));
+      : service.reconstruct(file, mode, mouth));
   }
   async function startTask(create: () => Promise<ReconstructTask>) {
     setError("");

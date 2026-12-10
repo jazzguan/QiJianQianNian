@@ -1,4 +1,4 @@
-"""端到端重建测试：test_input.png -> TripoSR -> GLB + 热力图 + 报告。"""
+"""端到端重建测试：test_input.png -> Hunyuan3D-2mini -> GLB + 热力图 + 报告。"""
 import os
 import sys
 import time
@@ -16,14 +16,14 @@ from app.uncertainty import (  # noqa: E402
 )
 
 def main():
-    from app.triposr_engine import reconstruct
+    from app.hunyuan_engine import reconstruct
 
     sample = os.path.join(os.path.dirname(__file__), "data", "images", "cma-111799.jpg")
     with open(sample, "rb") as f:
         image_bytes = f.read()
 
     t0 = time.time()
-    print("[1/4] TripoSR 推理中（CPU，可能需要 1-3 分钟）…")
+    print("[1/4] Hunyuan3D-2mini 推理中（CUDA）…")
     mesh = reconstruct(image_bytes)
     print(f"[2/4] 重建完成：vertices={len(mesh.vertices)} faces={len(mesh.faces)}")
 

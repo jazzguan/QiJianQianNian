@@ -232,6 +232,8 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     z = np.arange(mn[2] - 3 * step, mx[2] + 3 * step, step)
     # A lower face count keeps section rasterization predictable on fine meshes.
     proxy = mesh.simplify_quadric_decimation(face_count=65000) if len(mesh.faces) > 65000 else mesh
+    if mesh.is_watertight and (not proxy.is_watertight or proxy.euler_number != mesh.euler_number):
+        proxy = mesh
     field = _mesh_volume(proxy, x, y, z, step)
     if handle_band is not None:
         trim_handle_copies(field, handle_band, surface, x, y, z)
@@ -262,6 +264,10 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     if status != "unknown" and (mouth is not None) != (status == "open"):
         status, evidence = "unknown", "uncertain"
     restored = sum(visible_handle_holes(created, surface, holes))
-    if not created.is_watertight or restored < sum(present):
+    # A new handle can add a through-hole. Explicit handle-band rebuilding can
+    # also recover depth-wise holes already visible in the frontal projection.
+    extra_holes = restored if handle_band is not None else max(0, restored - sum(present))
+    damaged = mesh.is_watertight and created.euler_number < mesh.euler_number - 2 * extra_holes
+    if not created.is_watertight or restored < sum(present) or damaged:
         return mesh, find_opening(mesh), "unknown", "uncertain", sum(present)
     return created, mouth, status, evidence, restored

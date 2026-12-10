@@ -18,10 +18,11 @@ class AgentGeometryTest(unittest.TestCase):
         closed = trimesh.creation.icosphere(subdivisions=2)
         damaged = trimesh.Trimesh(vertices=closed.vertices, faces=np.vstack([closed.faces, [0, 0, 1]]), process=False)
         surface = Mock()
-        surface.build_mesh.return_value = damaged
+        surface.align_mesh.return_value = None
         surface.texture.side_effect = lambda mesh: mesh
-        with patch('app.agent_pipeline._surface', return_value=surface), patch('app.agent_pipeline._trace'):
-            result = _generate('test-task', 'v1', 'silhouette', None, {})
+        with patch('app.agent_pipeline._surface', return_value=surface), patch('app.agent_pipeline._trace'), \
+             patch('app.agent_pipeline.reconstruct', return_value=(damaged, 'hunyuan')):
+            result = _generate('test-task', 'v1', 'hunyuan', None, {}, raw=b'photo')
         mesh = result.to_geometry()
         self.assertTrue(mesh.is_watertight)
         self.assertEqual(len(mesh.faces), len(closed.faces))

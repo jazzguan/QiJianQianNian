@@ -3,10 +3,6 @@ import os
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# TripoSR 仓库克隆目录（含 tsr 包）
-TRIPOSR_DIR = os.path.join(BASE_DIR, "TripoSR")
-SF3D_DIR = os.path.join(BASE_DIR, "SF3D")
-
 # Meshroom 便携版目录（含 meshroom_batch.exe），可用环境变量覆盖
 MESHROOM_DIR = os.environ.get(
     "MESHROOM_DIR", os.path.join(BASE_DIR, "cache", "Meshroom-2023.3.0")
@@ -20,7 +16,7 @@ HUNYUAN_REPO = "tencent/Hunyuan3D-2mini"
 HUNYUAN_SUBFOLDER = "hunyuan3d-dit-v2-mini"
 # 形状推理参数（8GB 显存实测可跑）
 HUNYUAN_STEPS = int(os.environ.get("HUNYUAN_STEPS", "30"))
-HUNYUAN_OCTREE = int(os.environ.get("HUNYUAN_OCTREE", "256"))
+HUNYUAN_OCTREE = int(os.environ.get("HUNYUAN_OCTREE", "320"))
 
 # 生成产物目录
 OUTPUT_DIR = os.environ.get("QJQN_OUTPUT_DIR", os.path.join(BASE_DIR, "outputs"))

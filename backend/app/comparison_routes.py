@@ -33,9 +33,8 @@ router = APIRouter(prefix="/api/engine-compare", tags=["engine-compare"])
 # 对比任务串行执行，避免多个引擎同时占满显存。
 _gate = threading.Semaphore(1)
 
-# 允许参与对比的单图引擎（sf3d 按团队当前决定暂不开放）。
-SUPPORTED = ("triposr", "instantmesh", "hunyuan")
-DEFAULT_ENGINES = ("triposr", "hunyuan")
+SUPPORTED = ("hunyuan", "instantmesh")
+DEFAULT_ENGINES = ("hunyuan",)
 
 
 # --------------------------------------------------------------------------

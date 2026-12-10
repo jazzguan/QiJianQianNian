@@ -194,7 +194,7 @@ export interface PersonalizedMatch {
 export type TaskStatus =
   'idle' | 'processing' | 'success' | 'error' | 'cancelled'
 
-export type AgentEngine = 'auto' | 'hunyuan_cloud' | 'tripo_cloud' | 'hunyuan' | 'triposr' | 'silhouette'
+export type AgentEngine = 'auto' | 'hunyuan_cloud' | 'tripo_cloud' | 'hunyuan'
 export type RefineMode = 'auto' | 'fast' | 'deep'
 export type CaptureRisk = 'top' | 'bottom' | 'left' | 'right' | 'glare' | 'reflection' | 'tilt' | 'dim' | 'clutter' | 'side-shadow' | 'plain-glaze'
 export interface CaptureEvidence {

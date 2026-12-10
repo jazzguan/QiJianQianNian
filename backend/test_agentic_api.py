@@ -41,10 +41,11 @@ class AgenticApiTest(unittest.TestCase):
              patch.object(config, 'OUTPUT_DIR', folder), \
              patch.dict(os.environ, {'QJQN_OFFLINE_DEMO': '1', 'QJQN_PRELOAD_MODELS': 'false'}), \
              patch('app.image_purifier._segment', return_value=(foreground, 'test', [])), \
+             patch('app.reconstruction_engine._available', side_effect=lambda name: name == 'hunyuan'), \
              patch('app.agent_pipeline._generate', return_value=scene), TestClient(app) as client:
             client.post('/api/auth/register', json={'username': 'mouth-test', 'password': 'mouth-test-pass'}).raise_for_status()
             response = client.post('/api/reconstruct/agentic', files={'file': ('front.jpg', front, 'image/jpeg')},
-                                   data={'engine': 'silhouette', 'mouth': 'open', 'maxRefineRounds': '0'})
+                                   data={'engine': 'hunyuan', 'mouth': 'open', 'maxRefineRounds': '0'})
             self.assertEqual(response.status_code, 202, response.text)
             result = self.await_task(client, response.json()['taskId'], lambda row: row['status'] != 'processing')
             self.assertEqual(result['status'], 'success', result.get('error'))
@@ -81,12 +82,13 @@ class AgenticApiTest(unittest.TestCase):
              patch.object(config, 'OUTPUT_DIR', folder), \
              patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'QJQN_OFFLINE_DEMO': '1'}), \
              patch('app.image_purifier._segment', side_effect=foreground), \
+             patch('app.reconstruction_engine._available', side_effect=lambda name: name == 'hunyuan'), \
              patch('app.agent_pipeline._generate', side_effect=lambda *args, **kwargs: scene.copy()) as generate, TestClient(app) as client:
             client.post('/api/auth/register', json={'username': 'pair-test', 'password': 'pair-test-pass'}).raise_for_status()
             for photo, was_flat in [(flat, True), (round_side, False)]:
                 response = client.post('/api/reconstruct/agentic', files={
                     'file': ('front.jpg', front, 'image/jpeg'), 'side_image': ('side.jpg', photo, 'image/jpeg'),
-                }, data={'engine': 'silhouette', 'maxRefineRounds': '0', 'depth_width_ratio_hint': '.69', 'capture_risks': 'glare,reflection'})
+                }, data={'engine': 'hunyuan', 'maxRefineRounds': '0', 'depth_width_ratio_hint': '.69', 'capture_risks': 'glare,reflection'})
                 self.assertEqual(response.status_code, 202, response.text)
                 task = response.json()['taskId']
                 data = self.await_task(client, task, lambda row: row['status'] != 'processing')
@@ -108,7 +110,7 @@ class AgenticApiTest(unittest.TestCase):
                     self.assertAlmostEqual(v1['assessment']['measurements']['neckDepthRatio'],
                                            v2['assessment']['measurements']['neckDepthRatio'], delta=.05)
             missing_photo = client.post('/api/reconstruct/agentic', files={'file': ('front.jpg', front, 'image/jpeg')},
-                                        data={'engine': 'silhouette', 'depth_width_ratio_hint': '.69'})
+                                        data={'engine': 'hunyuan', 'depth_width_ratio_hint': '.69'})
             self.assertEqual(missing_photo.status_code, 422)
             self.assertEqual(generate.call_count, 2)
 
@@ -219,14 +221,22 @@ class AgenticApiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as folder, \
              patch.object(storage, 'DB_PATH', str(Path(folder) / 'test.sqlite3')), \
              patch.object(config, 'OUTPUT_DIR', folder), \
-             patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'QJQN_BIREFNET_ONNX': '', 'U2NET_HOME': folder}), \
+             patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'QJQN_BIREFNET_ONNX': '', 'U2NET_HOME': folder, 'QJQN_OFFLINE_DEMO': '1'}), \
+             patch('app.reconstruction_engine._available', side_effect=lambda name: name == 'hunyuan'), \
+             patch('app.hunyuan_engine.model_status', return_value={'status': 'idle', 'device': 'cuda'}), \
+             patch('app.agent_pipeline.reconstruct', return_value=(trimesh.creation.icosphere(subdivisions=3), 'hunyuan')), \
              TestClient(app) as client:
             registered = client.post('/api/auth/register', json={'username': 'agent3d-test', 'password': 'agent3d-test-pass'})
             self.assertEqual(registered.status_code, 200, registered.text)
             health = client.get('/health')
             self.assertEqual(health.status_code, 200, health.text)
-            self.assertIn({'name': 'silhouette', 'available': True}, health.json()['singleImageEngines'])
-            request = client.post('/api/reconstruct/agentic', data={'engine': 'silhouette'},
+            self.assertIn({'name': 'hunyuan', 'available': True}, health.json()['singleImageEngines'])
+            for route, code in (('/api/reconstruct', 400), ('/api/reconstruct/agentic', 422)):
+                for retired in ('silhouette', 'triposr'):
+                    rejected = client.post(route, data={'engine': retired},
+                                           files={'file': ('vessel.jpg', image.read_bytes(), 'image/jpeg')})
+                    self.assertEqual(rejected.status_code, code, rejected.text)
+            request = client.post('/api/reconstruct/agentic', data={'engine': 'hunyuan'},
                                   files={'file': ('vessel.jpg', image.read_bytes(), 'image/jpeg')})
             self.assertEqual(request.status_code, 202, request.text)
             task_id = request.json()['taskId']

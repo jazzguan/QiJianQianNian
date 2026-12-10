@@ -50,7 +50,7 @@ def is_available():
         / config.HUNYUAN_SUBFOLDER
         / "model.fp16.safetensors"
     )
-    return code_ok and weight.is_file() and weight.stat().st_size > 1_000_000_000
+    return torch.cuda.is_available() and code_ok and weight.is_file() and weight.stat().st_size > 1_000_000_000
 
 
 def model_status():
@@ -79,10 +79,10 @@ def get_pipeline():
             _pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
                 config.HUNYUAN_REPO,
                 subfolder=config.HUNYUAN_SUBFOLDER,
-                device=device,
+                device="cpu",
             )
             _device = device
-            _set_state("ready", "Hunyuan3D 管线已就绪", 20)
+            _set_state("ready", "Hunyuan3D 权重已载入内存", 20)
             return _pipeline
         except Exception as exc:  # noqa: BLE001
             message = str(exc)[:500]
@@ -90,32 +90,29 @@ def get_pipeline():
             raise RuntimeError(message) from exc
 
 
-def release():
-    """释放 Hunyuan 形状管线；下次重建时重新加载（约 12 秒），换来别的引擎不被拖慢。"""
-    global _pipeline, _device
-    if _pipeline is None:
-        return False
-    with _lock:
-        _pipeline = None
-        _device = None
-    _set_state("idle", "已释放显存，下次重建时重新加载", 0)
-    import gc
+def start_preload():
+    def preload():
+        try:
+            get_pipeline()
+        except RuntimeError:
+            pass  # get_pipeline records the error for /health.
 
-    gc.collect()
-    try:
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:  # noqa: BLE001
-        pass
-    return True
+    worker = threading.Thread(target=preload, name="hunyuan-preload", daemon=True)
+    worker.start()
+    return worker
 
 
 def _remove_background(image):
-    """复用项目已缓存的 u2netp，输出带 alpha 的 RGBA。"""
-    from rembg import remove, new_session
+    """Reuse the agent pipeline's validated foreground for the shape model."""
+    from .foreground import remove_background
+    from .image_purifier import _foreground
 
-    session = new_session("u2netp")
-    return remove(image, session=session, bgcolor=[255, 255, 255, 0])
+    try:
+        foreground, _, _, _ = _foreground(image, {"hasReflection": False})
+    except ValueError:
+        # Keep borderline photos usable through the same CPU segmenter as the photo tools.
+        return remove_background(image)
+    return foreground.crop(foreground.getbbox())
 
 
 def reconstruct(image_bytes: bytes, progress=lambda stage, value: None):
@@ -135,13 +132,19 @@ def reconstruct(image_bytes: bytes, progress=lambda stage, value: None):
 
     progress("三维结构推理", 55)
     t0 = __import__("time").time()
-    with torch.inference_mode():
-        mesh = pipeline(
-            image=cut,
-            num_inference_steps=config.HUNYUAN_STEPS,
-            octree_resolution=config.HUNYUAN_OCTREE,
-        )[0]
-    torch.cuda.synchronize()
+    try:
+        pipeline.to(_device)
+        with torch.inference_mode():
+            mesh = pipeline(
+                image=cut,
+                num_inference_steps=config.HUNYUAN_STEPS,
+                octree_resolution=config.HUNYUAN_OCTREE,
+                num_chunks=6000,
+            )[0]
+        torch.cuda.synchronize()
+    finally:
+        pipeline.to("cpu")
+        torch.cuda.empty_cache()
     _set_state("ready", "三维模型已就绪", 90)
 
     # 多数情况下输出已水密；偶发边缘孔洞导致不水密时，仅在此时做一次修复。

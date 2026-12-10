@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from app.render_critic import _render
 
-GROUPS = ('offline', 'triposr', 'hunyuan', 'cloud-direct', 'agentic')
+GROUPS = ('hunyuan', 'cloud-direct', 'agentic')
 FIELDS = ('sample', 'name', 'group', 'engine', 'status', 'taskId', 'versions',
           'geometryScore', 'visualScore', 'jointScore', 'silhouetteIoU', 'depthRatio',
           'elapsedSeconds', 'render', 'renderError', 'error')
@@ -60,8 +60,6 @@ def _save_comparison(renders, groups, folder):
 
 def run_case(client, photo, group, cloud_engine, timeout, *, shape_prior='auto', render_path=None):
     endpoint, engine = {
-        'offline': ('/reconstruct/agentic', 'silhouette'),
-        'triposr': ('/reconstruct', 'triposr'),
         'hunyuan': ('/reconstruct', 'hunyuan'),
         'cloud-direct': ('/reconstruct', cloud_engine),
         'agentic': ('/reconstruct/agentic', cloud_engine),
@@ -110,7 +108,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path, default=root / 'benchmark' / 'benchmark' / 'simple-v1' / 'manifest.csv')
     parser.add_argument('--api-root', default='http://127.0.0.1:8000/api')
-    parser.add_argument('--groups', default='offline', help='逗号分隔，可选 ' + ','.join(GROUPS))
+    parser.add_argument('--groups', default='hunyuan', help='逗号分隔，可选 ' + ','.join(GROUPS))
     parser.add_argument('--cloud-engine', choices=('hunyuan_cloud', 'tripo_cloud'), default='hunyuan_cloud')
     parser.add_argument('--timeout', type=int, default=2400)
     parser.add_argument('--output', type=Path, required=True)

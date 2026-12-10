@@ -184,24 +184,15 @@ def _generate(task_id, version, engine, front, views, raw=None, refine=False, di
         scene = trimesh.load_scene(file_obj=io.BytesIO(glb), file_type='glb', process=False)
         return normalize_scene(scene)
     surface = _surface(front)
-    if engine == 'silhouette':
-        mesh = reduce_faces(surface.build_mesh(), ideal=45_000)
-    else:
-        if raw is not None:
-            engine_input = raw
-        elif engine == 'hunyuan':
-            # Keep the validated alpha mask instead of segmenting a flattened reference again.
-            engine_input = encode_image(front.crop(front.getbbox()), 'PNG')
-        else:
-            engine_input = cloud_front(front)
-        mesh, _ = reconstruct(engine_input, progress, engine=engine)
-        mesh = straighten_vessel(orient_engine_mesh(mesh, engine))
+    # Keep the validated alpha mask instead of segmenting a flattened reference again.
+    engine_input = raw if raw is not None else encode_image(front.crop(front.getbbox()), 'PNG')
+    mesh, _ = reconstruct(engine_input, progress, engine=engine)
+    mesh = straighten_vessel(orient_engine_mesh(mesh, engine))
     mesh = normalize_scene(trimesh.Scene(mesh)).dump()[0]
-    if engine != 'silhouette':
-        aligned = surface.align_mesh(mesh)
-        if aligned is not None:
-            mesh = aligned
-        mesh = reduce_faces(mesh)
+    aligned = surface.align_mesh(mesh)
+    if aligned is not None:
+        mesh = aligned
+    mesh = reduce_faces(mesh)
     # Collapse can leave zero-area triangles that make a closed mesh appear non-manifold.
     # Clear them before UV seams are created, without filling original openings.
     mesh.merge_vertices()
@@ -448,7 +439,7 @@ def run_pipeline(task_id, original, baseline=False, side_photo=None):
                 return
             engine = task['resolvedEngine']
             cloud = engine in CLOUD_ENGINES
-            use_vision = engine != 'silhouette' and provider_status()['visionConfigured'] and not (baseline and cloud)
+            use_vision = provider_status()['visionConfigured'] and not (baseline and cloud)
             _change(task_id, stage='审查器型与图像干扰', progress=5)
             diagnosis = diagnose(original, use_vision=use_vision)
             diagnosis['mouthMode'] = task.get('mouthMode', 'auto')

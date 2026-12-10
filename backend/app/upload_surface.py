@@ -13,7 +13,7 @@ from .photo_surface import attach_photo_texture, attach_wrapped_photo_texture
 from .upload_body import photo_profile
 
 
-UPLOAD_SURFACE_VERSION = 13
+UPLOAD_SURFACE_VERSION = 15
 QUICK_SURFACE_VERSION = 14
 UPLOAD_MOUTH_CHART_WIDTH = 112
 
@@ -147,7 +147,7 @@ def _cavity_sections(mesh, mouth, heights):
 
 def upload_exterior_atlas(surface, *, quick=False, handle_band=None):
     if not quick:
-        return angular_photo_atlas(surface, size=960, side_slope=.0105)
+        return angular_photo_atlas(surface, size=1536, side_slope=.0105)
     side_bounds = None
     if handle_band is not None:
         w = surface.mask.shape[1]

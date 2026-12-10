@@ -3,10 +3,11 @@ import io
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import trimesh
 from PIL import Image
-from scipy.ndimage import binary_closing, binary_fill_holes, gaussian_filter, label, map_coordinates
+from scipy.ndimage import binary_closing, binary_dilation, binary_fill_holes, gaussian_filter, label, map_coordinates
 
 from . import config
 from .foreground import remove_background
@@ -90,6 +91,34 @@ def balance_glaze(crop, mask, safe, info):
         corrected[opening] = fallback
         clean |= opening
     return corrected, clean
+
+
+def remove_specular_highlights(crop, mask, opening=None):
+    """检测并修补瓷器表面的局部镜面高光白斑，把高光控制权交还给实时 PBR 灯光。"""
+    body = mask.copy()
+    if opening is not None and np.any(opening):
+        body &= ~binary_dilation(opening, iterations=2)
+    if body.sum() < 200:
+        return crop
+    rgb = np.asarray(crop, dtype=np.float32)
+    light = rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)
+    chroma = np.ptp(rgb, axis=2)
+    height, width = mask.shape
+    sigma = (max(6.0, height * .035), max(6.0, width * .035))
+    weights = gaussian_filter(body.astype(np.float32), sigma)
+    local_mean = gaussian_filter(np.where(body, light, 0.0), sigma) / np.maximum(weights, 1e-5)
+    # 仅命中局部突兀的高亮低饱和反光斑，避免误伤大面积纯白釉或浅色花纹
+    spike = (light - local_mean) > 22.0
+    glare = body & spike & (light > 218.0) & (chroma < 32.0)
+    if not glare.any():
+        return crop
+    # 限制修补面积不超过器身的 8%，避免把大面积白地青花误判为高光
+    if glare.sum() > body.sum() * .08:
+        return crop
+    glare_u8 = binary_dilation(glare, iterations=2).astype(np.uint8) * 255
+    radius = max(3, min(11, round(min(height, width) * .012)))
+    inpainted = cv2.inpaint(np.clip(np.rint(rgb), 0, 255).astype(np.uint8), glare_u8, radius, cv2.INPAINT_TELEA)
+    return inpainted
 
 
 def photo_surface(image, mask=None, size=1536, *, neutral_glaze=False):

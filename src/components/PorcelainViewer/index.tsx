@@ -698,14 +698,20 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
             <directionalLight position={[-5, 7, 8]} intensity={1.65} color="#fff8ec" />
             <directionalLight position={[5, 5, -6]} intensity={.65} color="#f4f1e9" />
           </>
+        ) : photoTexture ? (
+          <>
+            <hemisphereLight args={["#fff9f0", "#8c8175", .65]} />
+            <directionalLight position={[-5, 7, 8]} intensity={1.55} color="#fffaf0" />
+            <directionalLight position={[6, 5, -5]} intensity={.60} color="#dce7ee" />
+          </>
         ) : (
           <>
-            <ambientLight intensity={photoTexture ? .75 : 1.4} />
-            <hemisphereLight args={["#ffffff", "#d8d2c2", photoTexture ? .50 : .7]} />
-            <directionalLight position={[6, 10, 6]} intensity={photoTexture ? .9 : 1.9} />
+            <ambientLight intensity={1.4} />
+            <hemisphereLight args={["#ffffff", "#d8d2c2", .7]} />
+            <directionalLight position={[6, 10, 6]} intensity={1.9} />
             <directionalLight
               position={[-6, 4, -5]}
-              intensity={photoTexture ? .30 : .7}
+              intensity={.7}
               color="#cfe0e8"
             />
             <pointLight position={[0, targetY + 6, 6]} intensity={.5} color="#ffffff" />

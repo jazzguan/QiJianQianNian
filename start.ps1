@@ -39,7 +39,7 @@ if ((Test-Path -LiteralPath $managedRuntime) -and (Test-BackendRuntime $managedR
 }
 $cpuRuntime = 'cache/agent3d-runtime/Scripts/python.exe'
 if ((Test-Path -LiteralPath $cpuRuntime) -and (Test-BackendRuntime $cpuRuntime)) {
-    Write-Host '使用独立的重建服务环境。已配置的云端引擎与 CPU 轮廓可用。'
+    Write-Host '使用独立的重建服务环境。已配置的云端引擎可用。'
     & $cpuRuntime @uvicornArgs
     exit $LASTEXITCODE
 }

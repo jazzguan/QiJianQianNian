@@ -179,11 +179,14 @@ class PlatformTests(unittest.TestCase):
         self.assertIn('未配置密钥',warning)
 
     def test_health_exposes_non_blocking_model_preload_state(self):
-        health=self.client.get('/health').json()
+        with patch('app.reconstruction_engine._available', side_effect=lambda name: name == 'hunyuan'), \
+             patch('app.hunyuan_engine.model_status', return_value={'status': 'ready', 'device': 'cuda', 'stage': 'ready'}):
+            health = self.client.get('/health').json()
         self.assertTrue(health['ok'])
-        self.assertIn(health['triposrModel']['status'],{'idle','loading','ready','error'})
-        self.assertIn('stage',health['triposrModel'])
-        self.assertIn(health['triposrModel']['device'],{'cpu','cuda'})
+        self.assertTrue(health['modelLoaded'])
+        self.assertEqual(health['hunyuanModel']['status'], 'ready')
+        self.assertEqual(health['device'], 'cuda')
+        self.assertNotIn('triposrModel', health)
 
     def test_explanation_grading_uses_collection_evidence(self):
         task=next(x for x in learning_tasks(True) if x.get('inputType')=='text')

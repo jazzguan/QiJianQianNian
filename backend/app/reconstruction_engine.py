@@ -1,9 +1,4 @@
-"""三维重建统一入口：单图引擎（本地/云端）与多图 Meshroom 分开装配。
-
-单图引擎：triposr（本地，稳定默认）、instantmesh（云端高质量对照）、
-sf3d（本地，需显式选择）、hunyuan（本地多模态形状，需显式选择）。
-多图引擎：meshroom（本地摄影测量，独立入口）。
-"""
+"""三维重建统一入口：单图引擎（本地/云端）与多图 Meshroom 分开装配。"""
 import os
 import threading
 from importlib import import_module
@@ -12,27 +7,17 @@ from pathlib import Path
 
 from . import config
 
-# hunyuan 可显式调用，但不在 DEFAULT_AUTO_ORDER 中，auto 默认不会选它。
-SINGLE_IMAGE_ENGINES = ("silhouette", "triposr", "sf3d", "instantmesh", "hunyuan")
+SINGLE_IMAGE_ENGINES = ("lathe", "hunyuan", "instantmesh")
 CLOUD_ENGINES = ("hunyuan_cloud", "tripo_cloud")
-AGENT_ENGINES = (*CLOUD_ENGINES, "hunyuan", "triposr", "silhouette")
-DEFAULT_AUTO_ORDER = ("triposr", "instantmesh")
+AGENT_ENGINES = (*CLOUD_ENGINES, "hunyuan")
+DEFAULT_AUTO_ORDER = SINGLE_IMAGE_ENGINES
 
 
 def _available(name: str) -> bool:
+    if name == "lathe":
+        return True
     if name in CLOUD_ENGINES:
         return import_module(f".{name}_engine", package=__package__).is_available()
-    if name == "silhouette":
-        # 纯 CPU 轮廓测量轨，只依赖 numpy/scipy/scikit-image，始终可用。
-        return True
-    if name == "sf3d":
-        # 适配器还缺 from_pretrained 必要参数、权重受 gated 限制，默认不算可用；
-        # 真要启用时设 QJQN_ENABLE_SF3D=1，并自己确认能跑通。
-        if os.environ.get("QJQN_ENABLE_SF3D", "").lower() not in {"1", "true", "yes"}:
-            return False
-        return (Path(config.SF3D_DIR) / "sf3d").is_dir()
-    if name == "triposr":
-        return find_spec("torch") is not None and (Path(config.TRIPOSR_DIR) / "tsr").is_dir()
     if name == "instantmesh":
         try:
             import gradio_client  # noqa: F401
@@ -67,29 +52,13 @@ def _auto_order():
     return [x for x in order if x in SINGLE_IMAGE_ENGINES]
 
 
-# 会占用显存的生成式引擎；8GB 卡上让它们同时驻留会把扩散步拖慢十倍。
-_GPU_ENGINES = ("triposr", "hunyuan")
 _inference_lock = threading.Lock()
-
-
-def _release_others(target: str) -> None:
-    """切换引擎前先卸掉另一个占显存的模型，避免显存互相挤压。"""
-    for name in _GPU_ENGINES:
-        if name == target:
-            continue
-        try:
-            module = __import__(f"app.{name}_engine", fromlist=["release"])
-            release = getattr(module, "release", None)
-            if callable(release):
-                release()
-        except Exception:  # noqa: BLE001
-            pass
 
 
 def reconstruct(image_bytes, progress, engine=None):
     """单图重建：返回 (trimesh, 引擎名)。
 
-    engine 为请求级指定（"triposr"/"hunyuan"/.../"auto"），由前端按用户选择传入；
+    engine 为请求级指定（"hunyuan"/"instantmesh"/"auto"），由前端按用户选择传入；
     为空时回退到环境变量 QJQN_RECONSTRUCTION_ENGINE，保证既有调用行为不变。
     """
     requested = (engine or os.environ.get("QJQN_RECONSTRUCTION_ENGINE", "auto")).lower()
@@ -105,9 +74,11 @@ def reconstruct(image_bytes, progress, engine=None):
             errors.append(f"{name} 未就绪")
             continue
         try:
+            if name == "lathe":
+                from .lathe_engine import reconstruct_lathe
+                return reconstruct_lathe(image_bytes, progress).mesh, "lathe"
             module = __import__(f"app.{name}_engine", fromlist=["reconstruct"])
             with _inference_lock:
-                _release_others(name)
                 return module.reconstruct(image_bytes, progress), name
         except Exception as exc:
             errors.append(f"{name}: {exc}")
@@ -137,13 +108,8 @@ def agent_engine(engine, *, allow_cloud=True):
         if name in CLOUD_ENGINES and not allow_cloud:
             continue
         if name in AGENT_ENGINES and _available(name):
-            if name == 'triposr' and engine == 'auto':
-                from .triposr_engine import _local_model_dir
-
-                if _local_model_dir() is None:
-                    continue
             return name
-    raise RuntimeError(f'重建引擎 {engine} 未就绪，请选择已配置的引擎或本地轮廓')
+    raise RuntimeError(f'重建引擎 {engine} 未就绪，请选择已配置的引擎')
 
 
 def reconstruct_cloud(image_bytes, progress, engine, views=None):
@@ -168,13 +134,10 @@ def multiview_transport(engine):
 def status():
     result = {
         "reconstructionEngine": os.environ.get("QJQN_RECONSTRUCTION_ENGINE", "auto"),
-        "triposrInstalled": _available("triposr"),
-        "sf3dInstalled": _available("sf3d"),
         "instantmeshInstalled": _available("instantmesh"),
         "meshroomInstalled": _available("meshroom"),
         "hunyuanInstalled": _available("hunyuan"),
     }
-    # 供前端判断"快速 / 精细"两个模式哪些可点。
     result["singleImageEngines"] = [
         {"name": name, "available": _available(name)} for name in (*SINGLE_IMAGE_ENGINES, *CLOUD_ENGINES)
     ]
@@ -190,19 +153,6 @@ def status():
         from .meshroom_engine import model_status as meshroom_status
 
         result["meshroomModel"] = meshroom_status()
-    if result["triposrInstalled"]:
-        try:
-            from .triposr_engine import model_status
-
-            result["triposrModel"] = model_status()
-        except (ImportError, OSError):
-            result["triposrInstalled"] = False
-            next(item for item in result["singleImageEngines"] if item["name"] == "triposr")["available"] = False
-    if not result["triposrInstalled"] and (Path(config.TRIPOSR_DIR) / "tsr").is_dir():
-        result["triposrModel"] = {
-            "status": "error", "device": "cpu", "progress": 0,
-            "stage": "TripoSR 运行环境未就绪", "error": "未能加载本地 PyTorch 运行环境",
-        }
     if result["hunyuanInstalled"]:
         from .hunyuan_engine import model_status as hunyuan_status
 
@@ -213,10 +163,9 @@ def status():
 def start_preload():
     """启动 auto 模式会优先选择的本地引擎预热，云端引擎无需预热。"""
     requested = os.environ.get("QJQN_RECONSTRUCTION_ENGINE", "auto").lower()
-    if requested == "triposr" or (
-        requested == "auto" and _available("triposr")
-    ):
-        from .triposr_engine import start_preload as start_triposr_preload
+    use_hunyuan = requested == "hunyuan" or (requested == "auto" and "hunyuan" in _auto_order())
+    if use_hunyuan and _available("hunyuan"):
+        from .hunyuan_engine import start_preload as start_hunyuan_preload
 
-        return start_triposr_preload()
+        return start_hunyuan_preload()
     return None

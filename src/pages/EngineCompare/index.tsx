@@ -15,7 +15,6 @@ import type {
 
 // 可勾选的引擎；instantmesh 需要 HF token，默认不勾。
 const CHOICES: { name: EngineName; hint: string }[] = [
-  { name: "triposr", hint: "本地快速，面数少" },
   { name: "hunyuan", hint: "本地精细，几何水密" },
   { name: "instantmesh", hint: "云端，需 HF token" },
 ]
@@ -83,7 +82,7 @@ export default function EngineCompare() {
   const { user } = useAuth()
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
-  const [picked, setPicked] = useState<EngineName[]>(["triposr", "hunyuan"])
+  const [picked, setPicked] = useState<EngineName[]>(["hunyuan"])
   const [ready, setReady] = useState<Record<string, boolean>>({})
   const [job, setJob] = useState<EngineCompareJob | null>(null)
   const [showTexture, setShowTexture] = useState(true)
@@ -113,7 +112,6 @@ export default function EngineCompare() {
       .then((response) => response.json())
       .then((health) => {
         const state: Record<string, boolean> = {
-          triposr: !!health.triposrInstalled,
           hunyuan: !!health.hunyuanInstalled,
           instantmesh: !!health.instantmeshInstalled,
         }

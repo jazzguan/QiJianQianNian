@@ -9,7 +9,10 @@ from skimage.measure import marching_cubes
 
 from .config import DISPLAY_HEIGHT
 from .mouth_cavity import inspect_mouth
-from .photo_surface import attach_wrapped_photo_texture, balance_glaze, glaze_cavity, inspect_glaze, photo_surface, segment_photo
+from .photo_surface import (
+    attach_wrapped_photo_texture, balance_glaze, glaze_cavity, inspect_glaze,
+    photo_surface, remove_specular_highlights, segment_photo,
+)
 from .quality import section_width_profile
 
 
@@ -48,6 +51,8 @@ class FrontSurface:
         glaze = inspect_glaze(crop, self.mask)
         self.glaze = {'lowTexture': glaze['lowTexture'], 'sideShadow': glaze['sideShadow'],
                       'overheadOpening': bool(glaze['opening'].any())}
+        crop = remove_specular_highlights(crop, self.mask, glaze['opening'])
+        glaze['light'] = np.asarray(crop, dtype=np.float32) @ np.array([.2126, .7152, .0722], dtype=np.float32)
         self.neutral_glaze = self.glaze['sideShadow'] or self.glaze['overheadOpening']
         if self.neutral_glaze and safe.any():
             crop, safe = balance_glaze(crop, self.mask, safe, glaze)
