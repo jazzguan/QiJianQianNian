@@ -6,7 +6,7 @@ from pathlib import Path
 import trimesh
 from PIL import Image
 from app import config,storage
-from app.catalog_mouths import CATALOG_MOUTHS
+from app.catalog_mesh import catalog_device
 from app.photo_surface import PHOTO_SURFACE_VERSION,collection_surface,photo_surface,apply_photo_texture,export_photo_model,retouch_collection_texture
 
 def main():
@@ -14,25 +14,30 @@ def main():
     scope=parser.add_mutually_exclusive_group()
     scope.add_argument('--uploaded-only',action='store_true')
     scope.add_argument('--collection-only',action='store_true')
-    scope.add_argument('--catalog-textures',action='store_true',help='更新馆藏纹理和已标注的器口及附件')
+    scope.add_argument('--catalog-textures',action='store_true',help='仅更新全部馆藏的 Albedo 与 PBR 材质')
     scope.add_argument('--artifact',help='只更新指定馆藏编号')
     scope.add_argument('--retouch-artifact',help='只重做指定馆藏编号的环绕纹理')
+    parser.add_argument('--device', choices=('auto', 'cuda', 'cpu'), default='auto', help='馆藏建模设备')
+    parser.add_argument('--catalog-dir', type=Path, default=storage.DATA_DIR, help='包含 artifacts.json 和 images 的馆藏数据目录')
     args=parser.parse_args()
-    seed=storage.DATA_DIR/'artifacts.json';media=storage.DATA_DIR/'images'
+    seed=args.catalog_dir/'artifacts.json';media=args.catalog_dir/'images'
     if not args.uploaded_only:
+        try:
+            device = catalog_device(args.device)
+        except RuntimeError as error:
+            parser.error(str(error))
+        print(f'CATALOG_DEVICE {device}', flush=True)
         items=json.loads(seed.read_text(encoding='utf-8'))
         target = args.artifact or args.retouch_artifact
         if target and not any(item['id']==target for item in items):
             parser.error(f'找不到馆藏：{target}')
-        update = retouch_collection_texture if args.retouch_artifact else collection_surface
+        update = retouch_collection_texture if args.catalog_textures or args.retouch_artifact else collection_surface
         for i,item in enumerate(items):
-            if target and item['id']!=target:continue
-            if args.catalog_textures and item['id'] not in CATALOG_MOUTHS:
-                if item.get('textureProjection', {}).get('geometry') == 'front-silhouette':
-                    continue
-                items[i]=retouch_collection_texture(item,media)
-            else:
-                items[i]=update(item,media)
+            if target and item['id'] != target:
+                continue
+            if not target and (item.get('textureProjection') or {}).get('version') == 13:
+                continue
+            items[i]=update(item,media,device=device)
             print('TEXTURED_COLLECTION',item['id'],flush=True)
         temporary=seed.with_suffix('.json.building')
         temporary.write_text(json.dumps(items,ensure_ascii=False,indent=2),encoding='utf-8')

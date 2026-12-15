@@ -30,7 +30,8 @@ export function HistoricalPorcelainCard({
       <div className="h-[300px] bg-ivory/40 sm:h-[340px]">
         <PorcelainViewer
           modelUrl={porcelain.modelUrl}
-          photoTexture={!!porcelain.textureProjection}
+          modelFit={porcelain.modelFit}
+          textureProjection={porcelain.textureProjection}
           shape={porcelain.shape}
           glaze={porcelain.glaze}
           autoRotate

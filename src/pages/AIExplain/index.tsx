@@ -54,7 +54,7 @@ function ArtifactExplanation({ porcelain }: { porcelain: Porcelain }) {
       <div>
         <div className="panel h-[360px] overflow-hidden sm:h-[440px] lg:h-[520px]">
           <PorcelainViewer
-            photoTexture={!!porcelain.textureProjection}
+            textureProjection={porcelain.textureProjection}
             frontAccurate={
               porcelain.textureProjection?.geometry === "front-silhouette"
             }

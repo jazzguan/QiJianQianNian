@@ -4,7 +4,9 @@
 
 ## `zzh` 分支更新
 
-本次以团队提供的 `master` 源码为基础，更新了 `zzh` 上的文物库、三维复原、历史演化、形态对比、学习中心和 Android 工程。原 `zzh` 的历史演化数据与实现文件保留在分支中，页面现通过统一的馆藏接口读取数据。
+文物库现提供 20 件高清 GLB，每件包含 100 万个三角面和 4096 × 4096 贴图。`cma-111799`、`cma-134979`、`cma-140168`、`cma-140187`、`cma-284746`、`cma-311692`、`cma-93946` 使用 v20 的器口、底足与釉面校正，其余 13 件保留 v13。三维复原页支持导入和保存 GLB。详见[重建馆藏高清 GLB](backend/README.md#重建馆藏高清-glb)和[二维照片转三维原理与修改过程](docs/二维照片转三维原理与修改过程.md)。
+
+此前以团队提供的 `master` 源码为基础，更新了 `zzh` 上的文物库、三维复原、历史演化、形态对比、学习中心和 Android 工程。原 `zzh` 的历史演化数据与实现文件保留在分支中，页面现通过统一的馆藏接口读取数据。
 
 - **馆藏建模**。从馆藏正面照片提取器身轮廓、沿周向补全纹饰，并为器口单独建模和贴图。对白釉暗花罐（`cma-76524`）重新校准了圆唇、短颈和内壁明暗。侧背纹饰和内壁深度由单张馆藏照片估计。
 - **AI 讲解**。20 件文物的讲解统一使用文物库的原始馆藏照片和对应 GLB。打开详情页的「AI讲解」可直达该器物。切换器物时，照片、模型和问答上下文同步更新。从三维复原进入「馆藏 AI 讲解」会打开馆藏浏览。
@@ -83,7 +85,7 @@ Copy-Item backend/.env.example backend/.env
 | --- | --- |
 | ATRIA_BASE_URL / ATRIA_MODEL / ATRIA_API_KEY | 知识问答、对比分析与解释题评阅 |
 | GOOGLE_GEMINI_BASE_URL / GEMINI_MODEL / GEMINI_API_KEY | 图片识别与馆藏资料翻译 |
-| TRIPOSR_RESOLUTION | 网格提取分辨率，默认 128 |
+| TRIPOSR_RESOLUTION | 网格提取分辨率，默认 192 |
 | QJQN_DEVICE | `auto` 优先 CUDA，亦可强制设为 `cuda` 或 `cpu` |
 | QJQN_RECONSTRUCTION_ENGINE | `auto` 默认按 TripoSR→InstantMesh 顺序选择；也可显式指定 triposr/sf3d/instantmesh/hunyuan 一种。页面上的快速/精细开关会按请求覆盖这一项 |
 | SF3D_BAKE_RESOLUTION | SF3D 纹理烘焙分辨率，8GB 显存建议 1024 |

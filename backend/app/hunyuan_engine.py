@@ -151,7 +151,7 @@ def reconstruct(image_bytes: bytes, progress=lambda stage, value: None):
     if not hasattr(mesh.visual, "vertex_colors") or mesh.visual.vertex_colors is None:
         mesh.visual.vertex_colors = np.full((len(mesh.vertices), 4), 200, dtype=np.uint8)
 
-    progress("提取三维网格", 95)
+    progress("提取三维网格", 75)
     _set_state("ready", "三维模型已就绪", 100)
     _state["elapsed"] = round(__import__("time").time() - t0, 1)
     return mesh

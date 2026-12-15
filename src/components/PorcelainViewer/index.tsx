@@ -22,6 +22,7 @@ import { createGlazeTexture } from "./textures";
 import { createPhotoMaterial, photoSurfaceGeometry } from "./photoMaterial";
 import type {
   GlazeStyle,
+  Porcelain,
   PorcelainPart,
   PorcelainShape,
 } from "../../types/porcelain";
@@ -35,7 +36,9 @@ export interface SyncState {
 export interface PorcelainViewerProps {
   /** 未来后端返回的 GLB 地址，优先于 shape 使用；加载失败时回退到程序化轮廓 */
   modelUrl?: string;
-  photoTexture?: boolean;
+  /** 将导入模型放到查看器坐标系中，保留 GLB 自带的节点变换和材质。 */
+  modelFit?: Porcelain["modelFit"];
+  textureProjection?: Porcelain["textureProjection"];
   frontAccurate?: boolean;
   showcase?: boolean;
   /** 不确定性热力图 GLB 地址（与 modelUrl 同坐标系，用于切换显示） */
@@ -234,8 +237,50 @@ function HighlightSegment({
   );
 }
 
+interface ManagedModel {
+  viewers: number;
+  scene?: THREE.Group;
+}
+
+const managedModels = new Map<string, ManagedModel>();
+
+function managedModel(url: string): ManagedModel {
+  let model = managedModels.get(url);
+  if (!model) {
+    model = { viewers: 0 };
+    managedModels.set(url, model);
+  }
+  return model;
+}
+
+function releaseModel(url: string, model: ManagedModel) {
+  if (model.viewers > 0 || managedModels.get(url) !== model) return;
+  useGLTF.clear(url);
+  managedModels.delete(url);
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  model.scene?.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    geometries.add(mesh.geometry);
+    const assigned = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    assigned.forEach((material) => materials.add(material));
+  });
+  materials.forEach((material) => {
+    for (const value of Object.values(material)) {
+      if (value instanceof THREE.Texture) textures.add(value);
+    }
+    material.dispose();
+  });
+  textures.forEach((texture) => texture.dispose());
+  geometries.forEach((geometry) => geometry.dispose());
+}
+
 function GLTFModel({
   url,
+  manageCache = false,
+  modelFit,
   photoGlaze,
   showcase = false,
   visible = true,
@@ -244,6 +289,8 @@ function GLTFModel({
   region,
 }: {
   url: string;
+  manageCache?: boolean;
+  modelFit?: Porcelain["modelFit"];
   photoGlaze?: GlazeStyle;
   showcase?: boolean;
   visible?: boolean;
@@ -252,6 +299,9 @@ function GLTFModel({
   region?: { yMin: number; yMax: number };
 }) {
   const { scene: original } = useGLTF(url);
+  useEffect(() => {
+    if (manageCache) managedModel(url).scene = original;
+  }, [manageCache, original, url]);
   const { scene, generatedGeometries } = useMemo(() => {
     const cloned = original.clone(true);
     const generatedGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
@@ -279,6 +329,7 @@ function GLTFModel({
   }, [original, photoGlaze, showcase]);
   useEffect(() => {
     scene.visible = visible;
+    if (modelFit) return;
     scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if ((mesh as { isMesh?: boolean }).isMesh) {
@@ -320,7 +371,7 @@ function GLTFModel({
         });
       }
     });
-  }, [scene, visible, region?.yMin, region?.yMax]);
+  }, [scene, visible, modelFit, region?.yMin, region?.yMax]);
   useEffect(
     () => () => {
       generatedGeometries.forEach((geometry) => geometry.dispose());
@@ -335,7 +386,7 @@ function GLTFModel({
     },
     [scene, generatedGeometries],
   );
-  return (
+  const model = (
     <primitive
       object={scene}
       onClick={(e: { point: THREE.Vector3; stopPropagation: () => void }) => {
@@ -346,6 +397,11 @@ function GLTFModel({
       }}
     />
   );
+  return modelFit ? (
+    <group position={modelFit.offset} scale={modelFit.scale}>
+      {model}
+    </group>
+  ) : model;
 }
 
 function LoadingFallback() {
@@ -402,6 +458,30 @@ function CeramicStudio({ showcase }: { showcase: boolean }) {
         scale={[6, 3, 1]}
       />
     </Environment>
+  );
+}
+
+function CatalogStudio() {
+  return (
+    <>
+      <Environment resolution={128} frames={1}>
+        <color attach="background" args={[0.32, 0.32, 0.32]} />
+        <Lightformer
+          form="circle"
+          intensity={6}
+          position={[-3.5, 3.8, 7]}
+          scale={[2.65, 2.25, 1]}
+        />
+        <Lightformer
+          intensity={0.62}
+          position={[6.5, 4, -3]}
+          scale={[7, 6, 1]}
+        />
+      </Environment>
+      <ambientLight intensity={0.67} />
+      <hemisphereLight args={["#ffffff", "#959595", 0.52]} />
+      <directionalLight position={[-3.5, 6, 7]} intensity={1.05} />
+    </>
   );
 }
 
@@ -583,7 +663,8 @@ function ViewerControls({
 export function PorcelainViewer(props: PorcelainViewerProps) {
   const {
     modelUrl,
-    photoTexture = false,
+    modelFit,
+    textureProjection,
     frontAccurate = false,
     showcase = false,
     heatmapUrl,
@@ -601,6 +682,22 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
     syncEnabled,
     syncRef,
   } = props;
+  const photoTexture = !!textureProjection;
+  const catalogLighting = textureProjection?.coverage === "periodic-photo";
+  const mirrorBack = photoTexture && !catalogLighting;
+  const managedUrl =
+    modelUrl && (modelFit || /^(?:https?:\/\/[^/]+)?\/media\//i.test(modelUrl))
+      ? modelUrl
+      : undefined;
+  useEffect(() => {
+    if (!managedUrl) return;
+    const model = managedModel(managedUrl);
+    model.viewers++;
+    return () => {
+      model.viewers--;
+      if (model.viewers === 0) setTimeout(() => releaseModel(managedUrl, model), 0);
+    };
+  }, [managedUrl]);
 
   const [autoRotate, setAutoRotate] = useState(
     () =>
@@ -630,7 +727,7 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
 
   const handleChange = () => {
     const c = controlsRef.current;
-    if (c && photoTexture) {
+    if (c && mirrorBack) {
       // 拖动时每帧都会触发 change，值没变就别 setState，省掉整棵组件重渲染。
       const next = c.object.position.z - c.target.z < 0;
       if (next !== unobservedRef.current) {
@@ -668,26 +765,38 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
           position: [0, targetY + (showcase ? cameraDistance * .095 : 0), cameraDistance],
           fov: fieldOfView,
         }}
-        gl={{ antialias: true, alpha: true }}
+        gl={{
+          antialias: true,
+          alpha: true,
+          toneMapping: catalogLighting
+            ? THREE.NeutralToneMapping
+            : THREE.ACESFilmicToneMapping,
+        }}
       >
-        {photoTexture && <CeramicStudio showcase={showcase} />}
-        {showcase ? (
-          <>
-            <hemisphereLight args={["#fff7e9", "#807164", .68]} />
-            <directionalLight position={[-5, 7, 8]} intensity={1.65} color="#fff8ec" />
-            <directionalLight position={[5, 5, -6]} intensity={.65} color="#f4f1e9" />
-          </>
+        {catalogLighting ? (
+          <CatalogStudio />
         ) : (
           <>
-            <ambientLight intensity={photoTexture ? .75 : 1.4} />
-            <hemisphereLight args={["#ffffff", "#d8d2c2", photoTexture ? .50 : .7]} />
-            <directionalLight position={[6, 10, 6]} intensity={photoTexture ? .9 : 1.9} />
-            <directionalLight
-              position={[-6, 4, -5]}
-              intensity={photoTexture ? .30 : .7}
-              color="#cfe0e8"
-            />
-            <pointLight position={[0, targetY + 6, 6]} intensity={.5} color="#ffffff" />
+            {(photoTexture || modelFit) && <CeramicStudio showcase={showcase} />}
+            {showcase ? (
+              <>
+                <hemisphereLight args={["#fff7e9", "#807164", .68]} />
+                <directionalLight position={[-5, 7, 8]} intensity={1.65} color="#fff8ec" />
+                <directionalLight position={[5, 5, -6]} intensity={.65} color="#f4f1e9" />
+              </>
+            ) : (
+              <>
+                <ambientLight intensity={photoTexture ? .75 : 1.4} />
+                <hemisphereLight args={["#ffffff", "#d8d2c2", photoTexture ? .50 : .7]} />
+                <directionalLight position={[6, 10, 6]} intensity={photoTexture ? .9 : 1.9} />
+                <directionalLight
+                  position={[-6, 4, -5]}
+                  intensity={photoTexture ? .30 : .7}
+                  color="#cfe0e8"
+                />
+                <pointLight position={[0, targetY + 6, 6]} intensity={.5} color="#ffffff" />
+              </>
+            )}
           </>
         )}
 
@@ -714,7 +823,9 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
               >
                 <GLTFModel
                   url={modelUrl}
-                  photoGlaze={photoTexture ? resolvedGlaze : undefined}
+                  manageCache={!!managedUrl}
+                  modelFit={modelFit}
+                  photoGlaze={photoTexture && !modelFit ? resolvedGlaze : undefined}
                   showcase={showcase}
                   visible={!showHeatmap}
                   parts={parts}
@@ -800,7 +911,7 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
           }
         />
       </Canvas>
-      {photoTexture && unobservedView && (
+      {mirrorBack && unobservedView && (
         <span className="absolute right-3 top-3 rounded bg-paper/90 px-3 py-2 text-xs text-ink-soft">
           背面采用正面镜像纹理
         </span>

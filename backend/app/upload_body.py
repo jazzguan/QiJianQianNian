@@ -49,8 +49,8 @@ def _section_radii(mesh, levels, angles):
     return radii, centers
 
 
-def round_upload_body(mesh, surface):
-    """Round near-circular bands while preserving the footprint of handles and lids."""
+def round_upload_body(mesh, surface, *, handle_band=None, protect_asymmetry=False):
+    """Fit depth on round bodies while retaining the photographed frontal silhouette."""
     levels = np.linspace(.30, 28.35, 54)
     theta = np.linspace(0, 2 * np.pi, 48, endpoint=False)
     angles = np.column_stack([np.sin(theta), np.cos(theta)])
@@ -70,6 +70,11 @@ def round_upload_body(mesh, surface):
     x_radius = radii[:, [quarter, 3 * quarter]].mean(axis=1)
     z_radius = radii[:, [0, 2 * quarter]].mean(axis=1)
     belly = photo_radius > .68 * photo_radius.max()
+    if handle_band is not None:
+        _, _, handle_weight = handle_band.at_height(levels)
+        belly &= handle_weight < .35
+    if belly.sum() < 5:
+        return mesh
     aspect = np.median(z_radius[belly] / np.maximum(x_radius[belly], .1))
     low, median, high = np.percentile(radii[belly], [10, 50, 90], axis=1)
     # Four equally spaced corners can have a unit aspect ratio too.
@@ -79,15 +84,28 @@ def round_upload_body(mesh, surface):
         return mesh
 
     typical = np.percentile(radii, 42, axis=1)
-    goal = np.minimum(photo_radius, typical * 1.05)
+    goal = np.minimum(photo_radius, x_radius * 1.06)
+    goal = gaussian_filter1d(goal, 1.1, mode="nearest")
     obvious_handle = np.clip((photo_radius / np.maximum(typical, .1) - 1.045) / .085, 0, 1)
     visible_edge = np.clip((abs(angles[:, 0]) - .57) / .31, 0, 1)
     protect = 1 - obvious_handle[:, None] * visible_edge**2
     stable = np.clip((photo_radius / photo_radius.max() - .21) / .20, 0, 1)
-    stable *= np.clip((28.35 - levels) / 2.0, 0, 1)
+    stable *= np.clip((levels - .6) / 1.8, 0, 1) * np.clip((28.35 - levels) / 2.0, 0, 1)
+    if handle_band is not None:
+        stable *= 1 - .93 * handle_weight
+    if protect_asymmetry:
+        # A spout or shoulder attachment adds width to a photo without
+        # increasing the underlying body's depth at that section.
+        photo_center = (left + right) / 2
+        offset = abs(photo_center - gaussian_filter1d(photo_center, 4))
+        offset = gaussian_filter1d(offset, 1.1)
+        stable *= np.clip(1 - offset / max(.05 * photo_radius.max(), .25), 0, 1)
     stable *= np.clip((np.minimum(x_radius, z_radius) / np.maximum(x_radius, z_radius) - .60) / .20, 0, 1)
 
-    scale = (goal[:, None] / radii).clip(.75, 1.19)
+    # Keep the depth adjustment broad so that it does not reproduce local
+    # sampling rings. A second, limited radial correction removes the rings.
+    baseline = gaussian_filter1d(gaussian_filter1d(radii, 1.35, axis=1, mode="wrap"), 1.2, axis=0)
+    scale = (goal[:, None] / baseline).clip(.75, 1.19)
     scale = 1 + .83 * stable[:, None] * protect * (scale - 1)
     scale = gaussian_filter1d(gaussian_filter1d(scale, .65, axis=1, mode="wrap"), .8, axis=0)
 
@@ -103,11 +121,20 @@ def round_upload_body(mesh, surface):
     lower = height_index.astype(int)
     upper = np.minimum(lower + 1, len(levels) - 1)
     height_mix = height_index - lower
-    paired = np.column_stack([scale[lower, index], scale[lower, (index + 1) % len(theta)],
-                              scale[upper, index], scale[upper, (index + 1) % len(theta)]])
-    low = paired[:, 0] + angle_mix * (paired[:, 1] - paired[:, 0])
-    high = paired[:, 2] + angle_mix * (paired[:, 3] - paired[:, 2])
-    v[:, [0, 2]] = center + delta * (low + height_mix * (high - low))[:, None]
+    next_angle = (index + 1) % len(theta)
+
+    def interpolate(sample):
+        bottom = sample[lower, index] * (1 - angle_mix) + sample[lower, next_angle] * angle_mix
+        top = sample[upper, index] * (1 - angle_mix) + sample[upper, next_angle] * angle_mix
+        return bottom * (1 - height_mix) + top * height_mix
+
+    radius = np.linalg.norm(delta, axis=1)
+    difference = interpolate(baseline) - radius
+    eligible = np.interp(y, levels, stable) * np.clip((.65 - abs(difference)) / .28, 0, 1)
+    correction = .84 * eligible * np.clip(difference, -.34, .34) / np.maximum(radius, .15)
+    front_edge = (abs(delta[:, 0]) / np.maximum(radius, .15)).clip(0, 1)**8
+    v[:, 0] += delta[:, 0] * correction * (1 - front_edge)
+    v[:, 2] = center[:, 1] + delta[:, 1] * (interpolate(scale) + correction)
     result = mesh.copy()
     result.vertices = v
     return result

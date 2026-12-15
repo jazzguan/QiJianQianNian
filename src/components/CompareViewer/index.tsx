@@ -96,7 +96,8 @@ export function CompareViewer({
           <PorcelainViewer
             key={`left-${left.id}-${left.modelUrl ?? ""}`}
             modelUrl={left.modelUrl}
-            photoTexture={!!left.textureProjection}
+            modelFit={left.modelFit}
+            textureProjection={left.textureProjection}
             shape={left.shape}
             glaze={left.glaze}
             parts={left.parts}
@@ -113,7 +114,8 @@ export function CompareViewer({
           <PorcelainViewer
             key={`right-${right.id}-${right.modelUrl ?? ""}`}
             modelUrl={right.modelUrl}
-            photoTexture={!!right.textureProjection}
+            modelFit={right.modelFit}
+            textureProjection={right.textureProjection}
             shape={right.shape}
             glaze={right.glaze}
             parts={right.parts}

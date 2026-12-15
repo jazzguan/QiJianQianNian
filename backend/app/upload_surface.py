@@ -8,17 +8,21 @@ from PIL import Image
 from trimesh.smoothing import filter_taubin, laplacian_calculation
 
 from .config import DISPLAY_HEIGHT
-from .catalog_texture import angular_photo_atlas
+from .catalog_texture import (
+    CATALOG_HD_SIZE, _catalog_hd_layout, _paste_chart, _wrapped_chart,
+    angular_photo_atlas, pack_photo_charts,
+)
 from .photo_surface import attach_photo_texture, attach_wrapped_photo_texture
 from .upload_body import photo_profile
 
 
-UPLOAD_SURFACE_VERSION = 13
-QUICK_SURFACE_VERSION = 14
+UPLOAD_SURFACE_VERSION = 18
+QUICK_SURFACE_VERSION = 17
+QUICK_TEXTURE_SIZE = 2048
 UPLOAD_MOUTH_CHART_WIDTH = 112
 
 
-def smooth_quick_mesh(mesh, *, passes=8):
+def smooth_quick_mesh(mesh, *, passes=8, limit=.40, weight=None):
     """Reduce small spikes with a bounded, nonshrinking local filter."""
     original = np.asarray(mesh.vertices)
     smoothed = mesh.copy()
@@ -27,8 +31,23 @@ def smooth_quick_mesh(mesh, *, passes=8):
     delta = smoothed.vertices - original
     # Limit movement at sparsely triangulated features as well as smooth walls.
     distance = np.linalg.norm(delta, axis=1)
-    smoothed.vertices = original + delta * np.minimum(1, .40 / np.maximum(distance, 1e-8))[:, None]
+    scale = np.minimum(1, limit / np.maximum(distance, 1e-8))
+    if weight is not None:
+        scale *= weight
+    smoothed.vertices = original + delta * scale[:, None]
     return smoothed
+
+
+
+def smooth_upload_body(mesh, handle_band, *, fine):
+    """Remove remeshing ripples with a small correction away from the lip and rings."""
+    y = mesh.vertices[:, 1]
+    weight = np.clip((y - .5) / 2, 0, 1) * np.clip((DISPLAY_HEIGHT - 1.1 - y) / 2, 0, 1)
+    if handle_band is not None:
+        _, _, rings = handle_band.at_height(y)
+        weight *= 1 - .90 * rings
+    weight = weight**2 * (3 - 2 * weight)
+    return smooth_quick_mesh(mesh, passes=8 if fine else 5, limit=.13, weight=weight)
 
 
 @dataclass(frozen=True)
@@ -200,39 +219,8 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None):
     uv = outer.visual.uv.copy()
     uv[:, 0] = (.5 + uv[:, 0] * (width - 1)) / atlas_width
     uv[:, 1] = (.5 + uv[:, 1] * (height - 1)) / height
-    face_y = mesh.triangles_center[:, 1]
-    normals = mesh.face_normals
-    cap = (face_y > DISPLAY_HEIGHT - .5) & (normals[:, 1] > .52)
-    depth = DISPLAY_HEIGHT - y
-    ramp = np.ones((height, 1, 1))
-    if mouth is not None:
-        face_xz = mesh.triangles_center[:, [0, 2]] - mouth.center
-        limits = _cavity_sections(mesh, mouth, face_y)
-        radius = np.linalg.norm(face_xz / limits, axis=1)
-        outward = (normals[:, [0, 2]] * face_xz).sum(axis=1) / np.maximum(
-            np.linalg.norm(face_xz, axis=1), 1e-8,
-        )
-        inner = (radius < 1) & (face_y >= mouth.floor - .65) & (
-            (outward < -.10) | (normals[:, 1] > .32)
-        )
-        cap |= inner
-        throat = max(1, DISPLAY_HEIGHT - mouth.floor)
-        ramp = (.32 + .68 * np.exp(-np.linspace(0, 1, height) * 4))[:, None, None]
-        depth = depth / throat
-    else:
-        # The engine can leave an irregular, shallow recess without a
-        # confirmed opening. Keep color projection off its upward floor.
-        near_top = (y > DISPLAY_HEIGHT - 1.4)
-        if near_top.sum() >= 8:
-            rim = mesh.vertices[near_top][:, [0, 2]]
-            p10, p90 = np.percentile(rim, [10, 90], axis=0)
-            center = (p10 + p90) / 2
-            extent = np.maximum((p90 - p10) / 2, .2)
-            relative = (mesh.triangles_center[:, [0, 2]] - center) / extent
-            cap |= ((face_y > DISPLAY_HEIGHT - 2.4) & (normals[:, 1] > .58)
-                    & ((relative**2).sum(axis=1) < 1.08))
-        depth = np.clip(depth / 3.6, 0, 1)
-
+    cap, depth = _mouth_chart_faces(mesh, mouth)
+    ramp = 1 if mouth is None else (.32 + .68 * np.exp(-np.linspace(0, 1, height) * 4))[:, None, None]
     # Pick nearby glaze without imprinting the vessel's exterior patterns inside.
     shade = np.median(body[photo_y:photo_y * 2, photo_width // 3:2 * photo_width // 3], axis=(0, 1))
     lip = Image.fromarray(body[photo_y // 2:photo_y + 2]).resize((chart_width, 1), Image.Resampling.BOX)
@@ -258,7 +246,7 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None):
     coords = [uv, inner_uv]
     lighting = [outer.vertex_normals, mesh.vertex_normals[indices]]
     if handle_band is not None:
-        face_x, _, face_z = mesh.triangles_center.T
+        face_x, face_y, face_z = mesh.triangles_center.T
         lo, hi, weight = handle_band.at_height(face_y)
         source_x = (face_x / surface.width + .5) * (photo_width - 1)
         ear = ((source_x < lo) | (source_x > hi)) & (weight > .60) & ~cap
@@ -277,3 +265,90 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None):
     textured.remove_unreferenced_vertices()
     textured.vertex_normals = np.vstack(lighting)[used]
     return attach_photo_texture(textured, Image.open(io.BytesIO(buffer.getvalue())), np.vstack(coords)[used])
+
+
+def _mouth_chart_faces(mesh, mouth):
+    _, y, _ = mesh.vertices.T
+    face_y = mesh.triangles_center[:, 1]
+    normals = mesh.face_normals
+    cap = (face_y > DISPLAY_HEIGHT - .5) & (normals[:, 1] > .52)
+    depth = DISPLAY_HEIGHT - y
+    if mouth is not None:
+        face_xz = mesh.triangles_center[:, [0, 2]] - mouth.center
+        limits = _cavity_sections(mesh, mouth, face_y)
+        radius = np.linalg.norm(face_xz / limits, axis=1)
+        outward = (normals[:, [0, 2]] * face_xz).sum(axis=1) / np.maximum(
+            np.linalg.norm(face_xz, axis=1), 1e-8,
+        )
+        inner = (radius < 1) & (face_y >= mouth.floor - .65) & (
+            (outward < -.10) | ((normals[:, 1] > .32) & (outward < .25))
+        )
+        cap |= inner
+        throat = max(1, DISPLAY_HEIGHT - mouth.floor)
+        depth = depth / throat
+    else:
+        # The engine can leave an irregular, shallow recess without a
+        # confirmed opening. Keep color projection off its upward floor.
+        near_top = (y > DISPLAY_HEIGHT - 1.4)
+        if near_top.sum() >= 8:
+            rim = mesh.vertices[near_top][:, [0, 2]]
+            p10, p90 = np.percentile(rim, [10, 90], axis=0)
+            center = (p10 + p90) / 2
+            extent = np.maximum((p90 - p10) / 2, .2)
+            relative = (mesh.triangles_center[:, [0, 2]] - center) / extent
+            cap |= ((face_y > DISPLAY_HEIGHT - 2.4) & (normals[:, 1] > .58)
+                    & ((relative**2).sum(axis=1) < 1.08))
+        depth = np.clip(depth / 3.6, 0, 1)
+
+    return cap, np.clip(depth, 0, 1)
+
+
+def upload_hd_texture(mesh, surface, mouth, *, handle_band=None, device='cpu', size=CATALOG_HD_SIZE):
+    """Bake one UV atlas with independent body, cavity and attachment charts."""
+    from .upload_texture_bake import bake_attachment_chart, bake_body_chart
+
+    interior, depth = _mouth_chart_faces(mesh, mouth)
+    x, y, z = mesh.vertices.T
+    angle = _exterior_angles(mesh, surface)
+    pole = np.hypot(x, z) < .0001
+    attachment = np.zeros(len(mesh.faces), dtype=bool)
+    if handle_band is not None:
+        face_x, face_y, face_z = mesh.triangles_center.T
+        lo, hi, weight = handle_band.at_height(face_y)
+        source_x = (face_x / surface.width + .5) * (surface.mask.shape[1] - 1)
+        attachment = ((source_x < lo) | (source_x > hi)) & (weight > .60) & ~interior
+        attachment &= abs(face_z - np.median(z)) < handle_band.thickness + .4
+
+    body = ~(interior | attachment)
+    charts = {
+        'body': (body, *_wrapped_chart(mesh.faces[body], angle, y / DISPLAY_HEIGHT, pole)),
+        'interior': (interior, *_wrapped_chart(mesh.faces[interior], angle, 1 - depth, pole)),
+    }
+    if attachment.any():
+        indices, faces = np.unique(mesh.faces[attachment], return_inverse=True)
+        uv = np.column_stack([x[indices] / surface.width + .5, y[indices] / DISPLAY_HEIGHT])
+        charts['attachment'] = attachment, indices, faces.reshape(-1, 3), np.clip(uv, 0, 1)
+    layout = _catalog_hd_layout(charts, size=size)
+    atlas = Image.new('RGB', (size, size))
+    _, _, width, height, _, _ = layout['body']
+    angular = bake_body_chart(mesh, surface, charts['body'], width, height,
+                              handle_band=handle_band, device=device)
+    _paste_chart(atlas, angular, layout['body'], periodic=True)
+
+    photo = getattr(surface, 'texture_atlas', surface.atlas)
+    if 'attachment' in charts:
+        _, _, width, height, _, _ = layout['attachment']
+        _paste_chart(atlas, bake_attachment_chart(surface, handle_band, width, height), layout['attachment'])
+    _, _, width, height, _, _ = layout['interior']
+    pixels = np.asarray(photo)
+    sample = max(2, pixels.shape[0] // 45)
+    middle = pixels.shape[1] // 3
+    glaze = np.median(pixels[sample:2 * sample, middle:-middle], axis=(0, 1))
+    lip = np.asarray(angular.crop((0, 0, angular.width, 5)).resize((width, 1), Image.Resampling.BOX))
+    depth_profile = np.linspace(0, 1, height)[:, None, None]
+    near_rim = np.exp(-depth_profile * 24)
+    tone = glaze + (lip - glaze) * near_rim
+    if mouth is not None:
+        tone *= .32 + .68 * np.exp(-depth_profile * 4)
+    _paste_chart(atlas, Image.fromarray(np.rint(tone).astype(np.uint8)), layout['interior'], periodic=True)
+    return pack_photo_charts(mesh, charts, layout, atlas)

@@ -67,7 +67,7 @@ export default function Artifact() {
               shape={item.shape}
               glaze={item.glaze}
               modelUrl={item.modelUrl}
-              photoTexture={!!item.textureProjection}
+              textureProjection={item.textureProjection}
               frontAccurate={item.textureProjection?.geometry === "front-silhouette"}
               parts={item.parts}
               selectedPartId={part}
@@ -90,9 +90,11 @@ export default function Artifact() {
           <p className="mt-3 text-xs text-ink-soft">{item.modelMethod}</p>
           {item.textureProjection && (
             <p className="mt-1 text-xs text-ink-soft">
-              {item.textureProjection.geometry === "front-silhouette"
-                ? "正面保留照片可见的形状与纹饰 · 侧面厚度和背面纹饰由单图估计"
-                : "纹饰来自正面照片 · 背面采用正面镜像纹理"}
+              {item.textureProjection.coverage === "periodic-photo"
+                ? "纹样取自去光照后的照片，侧背面沿圆周连续重复。"
+                : item.textureProjection.geometry === "front-silhouette"
+                  ? "正面保留照片可见的形状与纹饰 · 侧面厚度和背面纹饰由单图估计"
+                  : "纹饰来自正面照片 · 背面采用正面镜像纹理"}
             </p>
           )}
         </div>

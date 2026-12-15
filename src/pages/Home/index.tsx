@@ -85,7 +85,7 @@ export default function Home() {
           {hero && (
             <PorcelainViewer
               modelUrl={hero.modelUrl}
-              photoTexture={!!hero.textureProjection}
+              textureProjection={hero.textureProjection}
               showcase={!!featured}
               shape={hero.shape}
               glaze={hero.glaze}

@@ -7,8 +7,9 @@ from PIL import Image
 from pygltflib import GLTF2
 from app.photo_surface import photo_surface,profile_mesh,apply_photo_texture,export_photo_model
 from app.front_surface import FrontSurface
+from app.catalog_albedo import _LINEAR_RGB, _photo_reflectance
 from app.catalog_mouths import Mouth, build_catalog_vessel
-from app.catalog_texture import texture_catalog_mesh
+from app.catalog_texture import _finish_underside, texture_catalog_mesh
 from app.upload_surface import UPLOAD_MOUTH_CHART_WIDTH, find_opening, fit_opening, smooth_quick_mesh, upload_texture
 from app.upload_body import _section_radii, round_upload_body
 from app.upload_topology import _handle_holes, photo_lip, quick_handle_band, refine_upload_topology, visible_handle_holes
@@ -96,6 +97,34 @@ class PhotoSurfaceTests(unittest.TestCase):
         self.assertGreater(np.count_nonzero(flank < 40), 10)
         self.assertGreater(np.count_nonzero(flank > 195), 10)
         np.testing.assert_allclose(atlas[360, 0], atlas[360, 360], atol=4)
+
+    def test_catalog_delighting_retains_source_pigment_and_grain(self):
+        rows, columns = np.indices((260, 300))
+        glaze = np.array([.48, .27, .13], dtype=np.float32)
+        design = np.where(columns < 150, .19, 1).astype(np.float32)
+        shading = .47 + .47 * np.sin(np.pi * (columns + 12) / 325)
+        light = np.repeat(shading[..., None], 3, axis=-1).astype(np.float32)
+        coarse = glaze * design[..., None]
+        fine = 1 + .12 * ((rows % 4) < 2) - .06
+        photo = (coarse * light * fine[..., None]).astype(np.float32)
+        pixels, relief = _photo_reflectance(photo, coarse, light, np.zeros_like(design),
+                                           np.ones_like(design, dtype=bool), gain=1, engraving_start=None)
+        restored = _LINEAR_RGB[np.asarray(pixels)]
+        self.assertIsNone(relief)
+        self.assertLess(np.median(restored[:, :100, 0]), .26 * np.median(restored[:, 200:, 0]))
+        np.testing.assert_allclose(restored[50:72, 205:245] / photo[50:72, 205:245],
+                                   np.broadcast_to(1 / light[50:72, 205:245], (22, 40, 3)), atol=.09)
+        self.assertGreater(restored[60, 220, 0] - restored[62, 220, 0], .042)
+        self.assertGreater(restored[:, 235, 0].mean(), .43)
+
+    def test_catalog_underside_retains_visible_foot_band(self):
+        glaze = np.array([173, 157, 132], dtype=np.uint8)
+        pixels = np.tile(glaze, (240, 151, 1))
+        pixels[222:229] = (65, 51, 33)
+        pixels[-1, 40:80] = (2, 2, 2)
+        finished = np.asarray(_finish_underside(Image.fromarray(pixels)))
+        np.testing.assert_array_equal(finished[222:229], pixels[222:229])
+        np.testing.assert_array_equal(finished[-1], np.broadcast_to(glaze, (151, 3)))
 
     def test_catalog_open_mouth_has_distinct_lip_and_deep_floor(self):
         image, mask = self.fixture()
@@ -221,6 +250,151 @@ class PhotoSurfaceTests(unittest.TestCase):
         after, _ = _section_radii(cleaned, [level], directions)
         self.assertLess(after.max(), .82 * before.max())
 
+    def test_catalog_albedo_repeats_a_sharp_tile_and_keeps_unlit_cavity_color(self):
+        from app.catalog_texture import _albedo_cavity, _angular_photo
+
+        image, mask = self.fixture()
+        surface = FrontSurface(image, mask, encode_texture=False)
+        tile = np.asarray(_angular_photo(surface, None, 513, 113, None,
+                                         sharpen=True, albedo=surface.atlas))
+        np.testing.assert_array_equal(tile[:, :257], tile[:, 256:])
+        # Both halves keep the painted blue and red instead of a wide
+        # desaturated transition around the two sides.
+        self.assertGreater(np.count_nonzero(tile[65, :, 0] > 190), 210)
+        self.assertGreater(np.count_nonzero(tile[65, :, 2] > 190), 210)
+        cavity = np.asarray(_albedo_cavity(Image.fromarray(tile), 129, 143, open_mouth=True))
+        expected = np.broadcast_to(cavity[-1, 0], cavity[10:].shape)
+        np.testing.assert_array_equal(cavity[10:], expected)
+
+    def test_glaze_illumination_falloff_preserves_photo_color_and_narrow_bands(self):
+        from app.catalog_albedo import _LINEAR_RGB, _source_glaze_reflectance, _srgb_image
+        from scipy.ndimage import gaussian_filter
+
+        height, width = 340, 322
+        y, x = np.indices((height, width), dtype=np.float32)
+        across = (x - 160) / 130
+        mask = np.abs(across) < .995
+        glaze = np.array([.12, .40, .33], dtype=np.float32)
+        material = np.broadcast_to(glaze, (height, width, 3)).copy()
+        bands = ((y > 52) & (y < 57)) | ((y > 303) & (y < 308))
+        material[bands] = [.29, .13, .056]
+        texture = .92 + .041 * np.sin(y * .21 + x * .15) + .018 * np.sin(x * .87 - y * .53)
+        illumination = .85 * (1 - .67 * np.minimum(np.abs(across), 1)**2) * (.69 + .27 * y / height)
+        photo = np.asarray(_srgb_image(material * texture[..., None] * illumination[..., None]))
+        extents = np.full(height, 30), np.full(height, 290), width
+        result = np.asarray(_source_glaze_reflectance(_LINEAR_RGB[photo], np.broadcast_to(glaze, material.shape),
+                                                     np.zeros_like(y), mask, extents)).astype(np.int16)
+        body = (y > 60) & (y < 300)
+        side = body & (np.abs(across) > .83) & (np.abs(across) < .91)
+        front = body & (np.abs(across) < .12)
+        self.assertGreater(np.median(photo[..., 1][front]) - np.median(photo[..., 1][side]), 30)
+        self.assertLess(abs(np.median(result[..., 1][front]) - np.median(result[..., 1][side])), 3)
+        for row in (54, 305):
+            self.assertGreater(np.median(result[row, 52:-52, 0] - result[row, 52:-52, 1]), 35)
+            self.assertGreater(np.median(result[row - 4, 52:-52, 1] - result[row - 4, 52:-52, 0]), 45)
+        crop = np.s_[154:195, 98:250]
+        original_detail = texture[crop] - gaussian_filter(texture[crop], 2)
+        restored_channel = _LINEAR_RGB[result[crop][..., 1]]
+        restored_detail = restored_channel - gaussian_filter(restored_channel, 2)
+        self.assertGreater(np.corrcoef(original_detail.ravel(), restored_detail.ravel())[0, 1], .8)
+
+    def test_white_glaze_recovers_engraving_without_baking_the_highlight(self):
+        from app.catalog_albedo import _restore_detail
+
+        height, width = 300, 320
+        mask = np.zeros((height, width), dtype=bool)
+        mask[15:-15, 15:-15] = True
+        y, x = np.indices(mask.shape)
+        shading = .45 + .40 * y.astype(np.float32) / height
+        highlight = (x - 140)**2 + (y - 108)**2 < 18**2
+        engraving = np.abs(y - (179 + 12 * np.sin(x / 28))) < 1.6
+        lightness = .56 * shading - engraving * .025 + highlight * .52
+        photo = np.broadcast_to(np.rint(np.clip(1.055 * lightness**(1 / 2.4) - .055, 0, 1) * 255)
+                                .astype(np.uint8)[..., None], (height, width, 3))
+        model_albedo = np.full(mask.shape, .56, dtype=np.float32)
+        model_albedo[highlight] = .51
+        intrinsic = np.repeat(np.stack((model_albedo, shading, highlight * .52), axis=0)[..., None], 3, axis=-1)
+        color, height_map = _restore_detail(photo, mask, intrinsic, (width, height), (0, 0), gain=1, engraving_start=.14)
+        rgb = np.asarray(color)[27:-27, 27:-27]
+        self.assertLessEqual(np.ptp(rgb), 3)
+        surface = np.asarray(height_map)
+        self.assertEqual(surface[108, 140], 128)
+        self.assertLess(np.median(surface[engraving & (x > 40) & (x < 280)]), 110)
+
+    def test_catalog_material_uses_lit_clearcoat_without_emission_or_occlusion(self):
+        image, mask = self.fixture()
+        profile, atlas, _ = photo_surface(image, mask, size=128)
+        mesh = apply_photo_texture(profile_mesh(profile, 32), atlas)
+        mesh.visual.material.normalTexture = Image.new('RGB', atlas.size, (128, 128, 255))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'ceramic.glb'
+            export_photo_model(mesh, path, clearcoat=.5)
+            glb = GLTF2().load_binary(str(path))
+            material = glb.materials[0]
+            self.assertEqual(glb.extensionsUsed, ['KHR_materials_clearcoat'])
+            coat = material.extensions['KHR_materials_clearcoat']
+            self.assertEqual(coat['clearcoatFactor'], .5)
+            self.assertEqual(coat['clearcoatNormalTexture']['index'], material.normalTexture.index)
+            self.assertNotEqual(material.normalTexture.index, material.pbrMetallicRoughness.baseColorTexture.index)
+            self.assertIsNone(material.occlusionTexture)
+            self.assertIsNone(material.emissiveTexture)
+            self.assertIsNotNone(material.pbrMetallicRoughness.baseColorTexture)
+            self.assertIsNotNone(glb.meshes[0].primitives[0].attributes.NORMAL)
+
+    def test_catalog_horizontal_band_stays_level_through_both_periodic_joins(self):
+        from scipy.interpolate import PchipInterpolator
+        from app.catalog_texture import _angular_photo
+
+        image, mask = self.fixture()
+        landmarks = ((40, 102), (50, 109), (64, 115), (80, 117),
+                     (96, 115), (110, 108), (119, 100))
+        px, py = np.asarray(landmarks).T
+        observed = PchipInterpolator(px, py)(np.arange(40, 120))
+        distance = np.arange(image.height)[:, None] - observed
+        strength = np.exp(-.25 * distance**2)
+        glaze = np.array([224, 220, 211])
+        paint = np.array([22, 46, 112])
+        pixels = np.asarray(image).copy()
+        pixels[:, 40:120] = np.rint(glaze + strength[:, :, None] * (paint - glaze))
+        surface = FrontSurface(Image.fromarray(pixels), mask, encode_texture=False)
+        bands = (((78, ()), (84, ()), (117, landmarks), (145, ()), (153, ())),)
+        options = dict(sharpen=True, albedo=surface.atlas)
+
+        original = np.asarray(_angular_photo(surface, None, 513, 200, None, **options))
+        rectified = np.asarray(_angular_photo(surface, None, 513, 200, None, bands=bands, **options))
+
+        expected_row = 117 - surface.projection['sourceBounds'][1]
+        self.assertGreater(np.ptp(original[:, :, 0].argmin(axis=0)), 10)
+        self.assertLessEqual(np.abs(rectified[:, :, 0].argmin(axis=0) - expected_row).max(), 1)
+        self.assertLess(rectified[expected_row, :, 0].max(), 65)
+        np.testing.assert_array_equal(rectified[:, :257], rectified[:, 256:])
+        np.testing.assert_array_equal(rectified[:58], original[:58])
+
+    def test_geometry_bake_keeps_front_marking_off_the_unseen_back(self):
+        import trimesh
+        from app.upload_surface import upload_hd_texture
+
+        mask = np.ones((220, 150), dtype=bool)
+        pixels = np.full((220, 150, 3), [81, 144, 96], dtype=np.uint8)
+        pixels[88:131, 61:87] = [204, 36, 22]
+        surface = FrontSurface(Image.fromarray(pixels), mask, encode_texture=False)
+        mesh = trimesh.creation.cylinder(radius=surface.width / 2, height=30, sections=96)
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+        mesh.apply_translation([0, 15, 0])
+        mesh = mesh.subdivide()
+        textured = upload_hd_texture(mesh, surface, None, size=512)
+        np.testing.assert_allclose(textured.triangles, mesh.triangles)
+
+        color = np.asarray(textured.visual.material.baseColorTexture)
+        for direction, expected in (([0, 0, 1], [204, 36, 22]), ([0, 0, -1], [81, 144, 96]),
+                                    ([1, 0, 0], [81, 144, 96])):
+            point = np.asarray(direction) * (surface.width / 2) + [0, 15, 0]
+            distance = np.linalg.norm(textured.vertices - point, axis=1)
+            self.assertLess(distance.min(), .05)
+            u, v = textured.visual.uv[distance.argmin()]
+            x, y = np.rint(np.array([u, 1 - v]) * (len(color) - 1)).astype(int)
+            np.testing.assert_allclose(color[y, x], expected, atol=4)
+
     def test_glb_contains_texture_and_unlit_material(self):
         image,mask=self.fixture();profile,atlas,_=photo_surface(image,mask,size=128)
         mesh=apply_photo_texture(profile_mesh(profile,32),atlas)
@@ -254,6 +428,26 @@ class PhotoSurfaceTests(unittest.TestCase):
         u, v = surface.texture(mesh).visual.uv.T
         np.testing.assert_allclose(u, np.clip(x / surface.width + .5, 0, 1))
         np.testing.assert_allclose(v, y / 30, atol=1e-6)
+
+    def test_fine_alignment_finds_the_photographed_side_of_a_spout(self):
+        mask = np.zeros((158, 138), dtype=bool)
+        mask[10:148, 36:112] = True
+        mask[29:51, 14:36] = True
+        surface = FrontSurface(Image.new("RGB", (138, 158), "#617249"), mask)
+        source = surface.build_mesh()
+        expected = source.vertices.copy()
+        mesh = source.copy()
+        mesh.vertices[:, [0, 2]] *= -1
+        aligned = surface.align_mesh(mesh, match_facing=True)
+
+        np.testing.assert_array_equal(aligned.faces, mesh.faces)
+        np.testing.assert_allclose(aligned.vertices[:, 1:], expected[:, 1:])
+        at_spout = (aligned.vertices[:, 1] > 22) & (aligned.vertices[:, 1] < 25)
+        below_spout = (aligned.vertices[:, 1] > 14) & (aligned.vertices[:, 1] < 18)
+        self.assertLess(aligned.vertices[at_spout, 0].min(),
+                        aligned.vertices[below_spout, 0].min() - 3)
+        self.assertAlmostEqual(aligned.vertices[at_spout, 0].max(),
+                               aligned.vertices[below_spout, 0].max(), delta=.4)
 
     def test_quick_mesh_photo_alignment_keeps_original_depth_and_topology(self):
         mask = np.zeros((96, 104), dtype=bool)

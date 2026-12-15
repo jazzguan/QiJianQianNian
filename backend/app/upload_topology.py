@@ -191,6 +191,20 @@ def _reshape_mouth(field, mesh, lip, mouth, status, x, y, z, step):
         np.maximum(field, collar, out=field)
         # Round the bottom of the estimated recess and leave room for the lip.
         inner = .73 * np.sqrt(np.maximum(1 - (np.maximum(depth, 0) / length)**2, 0))
+        # Limit the recess by the local neck width. A flared lip can be much
+        # wider than the section below and an unrestricted cut can pierce it.
+        column = np.argmin(abs(x - lip.center))
+        plane = np.argmin(abs(z - center_z))
+        spans = []
+        for profile, coords, center, radius in ((field[:, :, plane], x, lip.center, lip.radius),
+                                                 (field[:, column, :], z, center_z, z_radius)):
+            occupied = profile >= 0
+            offset = (coords - center) / radius
+            left = np.where(occupied, offset, np.inf).min(axis=1)
+            right = np.where(occupied, offset, -np.inf).max(axis=1)
+            spans.append(np.minimum(-left, right))
+        limit = np.minimum(*spans) * .84 - 1.25 * step / scale
+        inner = np.minimum(inner, np.maximum(limit, 0))
         carve = np.minimum((inner[:, None, None] - distance) * scale,
                            (length - depth)[:, None, None])
         np.minimum(field, -carve, out=field)
@@ -206,7 +220,7 @@ def quick_handle_band(surface):
     return photographed_handle_band(surface, _handle_holes(surface, lip), lip)
 
 
-def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None):
+def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None, fine=False):
     """Return the corrected mesh, mouth state/evidence, and count of photo openings."""
     lip = photo_lip(surface)
     mouth = find_opening(mesh)
@@ -225,13 +239,15 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     if not missing and not repair_mouth and handle_band is None:
         return mesh, mouth, status, evidence, sum(present)
 
-    step = max(.137, mesh.extents.max() / 235, surface.width / 235)
+    resolution = 300 if fine else 235
+    step = max(DISPLAY_HEIGHT / resolution, mesh.extents.max() / resolution, surface.width / resolution)
     mn, mx = mesh.bounds
     x = np.arange(min(mn[0], -surface.width / 2) - 3 * step, max(mx[0], surface.width / 2) + 3 * step, step)
     y = np.arange(-2.5 * step, DISPLAY_HEIGHT + 3 * step, step)
     z = np.arange(mn[2] - 3 * step, mx[2] + 3 * step, step)
     # A lower face count keeps section rasterization predictable on fine meshes.
-    proxy = mesh.simplify_quadric_decimation(face_count=65000) if len(mesh.faces) > 65000 else mesh
+    proxy_faces = 100000 if fine else 65000
+    proxy = mesh.simplify_quadric_decimation(face_count=proxy_faces) if len(mesh.faces) > proxy_faces else mesh
     field = _mesh_volume(proxy, x, y, z, step)
     if handle_band is not None:
         trim_handle_copies(field, handle_band, surface, x, y, z)
@@ -240,7 +256,7 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
         _restore_handles(field, surface, missing, x, y, z, step)
     if repair_mouth:
         _reshape_mouth(field, mesh, lip, mouth, status, x, y, z, step)
-    gaussian_filter(field, .66, output=field)
+    gaussian_filter(field, .82 if fine else .66, output=field)
     if field.max() <= step * .07:
         return mesh, mouth, "unknown", "uncertain", sum(present)
     points, faces, _, _ = marching_cubes(field, level=step * .07, allow_degenerate=False)
@@ -255,9 +271,11 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     created.fix_normals()
     created.vertices[:, 1] -= created.bounds[0, 1]
     created.vertices[:, 1] *= DISPLAY_HEIGHT / created.extents[1]
-    trimmed = created.simplify_quadric_decimation(face_count=70000 if len(mesh.faces) < 65000 else 110000)
-    if trimmed.is_watertight and trimmed.euler_number == created.euler_number:
-        created = trimmed
+    budget = 240000 if fine else (70000 if len(mesh.faces) < 65000 else 110000)
+    if len(created.faces) > budget:
+        trimmed = created.simplify_quadric_decimation(face_count=budget)
+        if trimmed.is_watertight and trimmed.euler_number == created.euler_number:
+            created = trimmed
     mouth = find_opening(created)
     if status != "unknown" and (mouth is not None) != (status == "open"):
         status, evidence = "unknown", "uncertain"

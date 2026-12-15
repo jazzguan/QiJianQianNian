@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_fill_holes, distance_transform_edt, gaussian_filter, gaussian_filter1d
 from skimage.measure import marching_cubes
 
-from .catalog_mouths import calibrated_rim, interior_floor, interior_radius
+from .catalog_mouths import calibrated_rim, foot_section, interior_floor, interior_radius, rim_section
 from .config import DISPLAY_HEIGHT
 
 
@@ -116,12 +116,12 @@ def polygon_mask(points, shape, left, top, step=1):
     return np.array(mask)
 
 
-def prepare_catalog_surface(image, spec):
+def prepare_catalog_surface(image, spec, *, encode_texture=True):
     from .front_surface import FrontSurface
     from .photo_surface import segment_photo
 
     if not spec or 'foot' not in spec:
-        return FrontSurface(image)
+        return FrontSurface(image, encode_texture=encode_texture)
     # Recover the shadowed ceramic above the foot using its photographed contour.
     image = ImageOps.exif_transpose(image).convert('RGB')
     image.thumbnail((1024, 1536))
@@ -129,15 +129,21 @@ def prepare_catalog_surface(image, spec):
     row, left, right = np.asarray(spec['foot']).T
     outline = list(zip(left, row)) + list(zip(right[::-1], row[::-1]))
     mask |= polygon_mask(outline, mask.shape, 0, 0)
-    return FrontSurface(image, mask)
+    return FrontSurface(image, mask, encode_texture=encode_texture)
 
 
-def build_catalog_handle_mesh(surface, spec, mouth):
-    """Fuse the vessel's outer wall to the attachments and form its interior."""
+def build_catalog_handle_mesh(surface, spec, mouth, *, device='cpu', high_detail=False, foot=None):
+    """Fuse the outer wall, attachments and interior in a signed distance field."""
     left, top, right, bottom = surface.projection['sourceBounds']
-    step = (bottom - top) / 320
+    # Slender pieces have less surface area per voxel and need denser sampling.
+    if high_detail:
+        resolution = 432 if (right - left) / (bottom - top) < .55 else 352
+    else:
+        resolution = 320
+    step = (bottom - top) / resolution
+    reference_step = (bottom - top) / 320
     x = left + np.arange(-2, int(np.ceil((right - left) / step)) + 3) * step
-    y = top + np.arange(-2, 323) * step
+    y = top + np.arange(-2, resolution + 3) * step
     source_rows = np.clip(np.rint(y - top).astype(int), 0, surface.mask.shape[0] - 1)
     source_columns = np.clip(np.rint(x - left).astype(int), 0, surface.mask.shape[1] - 1)
     silhouette = surface.mask[np.ix_(source_rows, source_columns)].copy()
@@ -151,67 +157,24 @@ def build_catalog_handle_mesh(surface, spec, mouth):
     shoulder = (y >= levels[0]) & (y <= levels[-1])
     outer_left[shoulder] = np.interp(y[shoulder], levels, inner_left)
     outer_right[shoulder] = np.interp(y[shoulder], levels, inner_right)
+    section_sigma = 1.5 * reference_step / step
     outer_left, outer_right = calibrated_rim(
-        y, gaussian_filter1d(outer_left, 1.5), gaussian_filter1d(outer_right, 1.5), top, mouth,
+        y, gaussian_filter1d(outer_left, section_sigma),
+        gaussian_filter1d(outer_right, section_sigma), top, mouth,
     )
     center = (outer_right + outer_left) / 2
     radius = (outer_right - outer_left) / 2
+    if mouth.profile:
+        center, radius = rim_section(y, center, radius, top, mouth)
+    if foot:
+        center, radius = foot_section(y, center, radius, bottom, foot)
     extent = int(np.ceil(radius.max() / step)) + 2
     z = np.arange(-extent, extent + 1, dtype=np.float32) * step
-    radial_distance = np.hypot(
-        (x[None, :, None] - center[:, None, None]).astype(np.float32), z[None, None, :],
+    volume = _catalog_handle_field(
+        x, y, z, center, radius, silhouette, spec, mouth,
+        top=top, bottom=bottom, step=step, reference_step=reference_step, device=device,
     )
-    volume = radius.astype(np.float32)[:, None, None] - radial_distance
-    np.minimum(volume, np.minimum(y - top, bottom - y)[:, None, None], out=volume)
-
-    solid = binary_fill_holes(silhouette)
-    photo_openings = solid & ~silhouette
-    for handle in spec['handles']:
-        footprint = solid & polygon_mask(handle.outline, solid.shape, x[0], y[0], step)
-        if spec.get('keep_photo_openings'):
-            footprint &= ~photo_openings
-        if handle.opening:
-            footprint &= ~polygon_mask(handle.opening, solid.shape, x[0], y[0], step)
-
-        rows, columns = np.where(footprint)
-        region = np.s_[rows.min()-1:rows.max()+2, columns.min()-1:columns.max()+2]
-        mask = footprint[region]
-        distance = (distance_transform_edt(mask) - distance_transform_edt(~mask)) * step
-        thickness = np.minimum(np.sqrt(np.maximum(distance, 0) * handle.thickness), handle.thickness)
-        ys, centers = np.asarray(handle.depth).T
-        depth = np.interp(y[region[0]], ys, centers).astype(np.float32)
-        dz = (np.abs(z) if handle.mirrored else z)[None, :] - depth[:, None]
-        attached = np.minimum(
-            thickness[:, :, None] - np.abs(dz[:, None, :]),
-            (distance - step / 2)[:, :, None],
-        )
-        if handle.side_opening:
-            middle, vertical, horizontal = handle.side_opening
-            opening = np.hypot((y[region[0]] - middle)[:, None] / vertical, dz / horizontal)
-            np.minimum(attached, (opening[:, None, :] - 1) * horizontal, out=attached)
-
-        # Feather the joints where the pottery and an attachment meet.
-        local = volume[region]
-        blend = step * 2
-        rounding = np.maximum(blend - np.abs(local - attached), 0) ** 2 / (4 * blend)
-        volume[region] = np.maximum(local, attached) + rounding
-
-    for px, py, pz, rx, ry, rz in spec.get('recesses', ()):
-        region = np.s_[np.abs(y - py) < ry, :, :]
-        cavity = np.sqrt(((x[None, :, None] - px) / rx)**2
-                         + ((y[region[0], None, None] - py) / ry)**2
-                         + ((z[None, None, :] - pz) / rz)**2)
-        volume[region] = np.minimum(volume[region], (cavity - 1) * rx)
-
-    if mouth.opening:
-        floor = interior_floor(top, bottom, mouth)
-        inner = interior_radius(np.maximum(y - top, 0), radius, mouth).astype(np.float32)
-        cavity = inner[:, None, None] - radial_distance
-        np.minimum(cavity, (floor - y)[:, None, None], out=cavity)
-        np.minimum(volume, -cavity, out=volume)
-
-    gaussian_filter(volume, .8, output=volume)
-    vertices, faces, _, _ = marching_cubes(volume, level=step * .07, allow_degenerate=False)
+    vertices, faces, _, _ = marching_cubes(volume, level=reference_step * .07, allow_degenerate=False)
     yy, xx, zz = vertices.T
     factor = DISPLAY_HEIGHT / (bottom - top)
     points = np.column_stack([
@@ -224,3 +187,119 @@ def build_catalog_handle_mesh(surface, spec, mouth):
     mesh = max(parts, key=lambda part: len(part.faces))
     mesh.fix_normals()
     return mesh
+
+
+def _attachment_footprints(silhouette, handles, x, y, step, keep_photo_openings):
+    solid = binary_fill_holes(silhouette)
+    photo_openings = solid & ~silhouette
+    for handle in handles:
+        footprint = solid & polygon_mask(handle.outline, solid.shape, x[0], y[0], step)
+        if keep_photo_openings:
+            footprint &= ~photo_openings
+        if handle.opening:
+            footprint &= ~polygon_mask(handle.opening, solid.shape, x[0], y[0], step)
+
+        rows, columns = np.where(footprint)
+        if not rows.size:
+            continue
+        region = np.s_[rows.min()-1:rows.max()+2, columns.min()-1:columns.max()+2]
+        mask = footprint[region]
+        distance = (distance_transform_edt(mask) - distance_transform_edt(~mask)) * step
+        stations, centers = np.asarray(handle.depth).T
+        depth = np.interp(y[region[0]], stations, centers)
+        yield handle, region, distance, depth
+
+
+def _catalog_handle_field(x, y, z, center, radius, silhouette, spec, mouth, *,
+                          top, bottom, step, reference_step, device):
+    if device == 'cpu':
+        arrays = np
+
+        def array(data):
+            return np.asarray(data, dtype=np.float32)
+    else:
+        import torch
+        arrays = torch
+
+        def array(data):
+            return torch.as_tensor(data, device=device, dtype=torch.float32)
+
+    dx = array(x[None, :] - center[:, None])
+    x_device, y_device, z_device = (array(axis) for axis in (x, y, z))
+    zero = array(0)
+    radial = arrays.hypot(dx[:, :, None], z_device[None, None, :])
+    volume = array(radius)[:, None, None] - radial
+    slab = arrays.minimum(y_device - top, bottom - y_device)
+    arrays.minimum(volume, slab[:, None, None], out=volume)
+
+    for handle, region, distance, depth in _attachment_footprints(
+        silhouette, spec['handles'], x, y, step, spec.get('keep_photo_openings'),
+    ):
+        distance = array(distance)
+        thickness = arrays.minimum(
+            arrays.sqrt(arrays.maximum(distance, zero) * handle.thickness), array(handle.thickness),
+        )
+        handle_axis = arrays.abs(z_device) if handle.mirrored else z_device
+        dz = handle_axis[None, :] - array(depth)[:, None]
+        attached = arrays.minimum(
+            thickness[:, :, None] - arrays.abs(dz[:, None, :]),
+            (distance - step / 2)[:, :, None],
+        )
+        if handle.side_opening:
+            middle, vertical, horizontal = handle.side_opening
+            opening = arrays.hypot((y_device[region[0]] - middle)[:, None] / vertical, dz / horizontal)
+            arrays.minimum(attached, (opening[:, None, :] - 1) * horizontal, out=attached)
+
+        # Keep the joint radius in source-photo units as the grid becomes denser.
+        local = volume[region]
+        blend = array(reference_step * 2)
+        rounding = arrays.maximum(blend - arrays.abs(local - attached), zero)
+        rounding = arrays.square(rounding) / (4 * blend)
+        arrays.maximum(local, attached, out=local)
+        local += rounding
+
+    for px, py, pz, rx, ry, rz in spec.get('recesses', ()):
+        start = np.searchsorted(y, py - ry, side='right')
+        stop = np.searchsorted(y, py + ry, side='left')
+        shape = arrays.square((x_device[None, :, None] - px) / rx)
+        shape = shape + arrays.square((y_device[start:stop, None, None] - py) / ry)
+        shape = shape + arrays.square((z_device[None, None, :] - pz) / rz)
+        local = volume[start:stop]
+        arrays.minimum(local, (arrays.sqrt(shape) - 1) * rx, out=local)
+
+    if mouth.opening:
+        floor = interior_floor(top, bottom, mouth)
+        inner = array(interior_radius(np.maximum(y - top, 0), radius, mouth))
+        # Reuse the radial grid for the complement of the cavity.
+        radial -= inner[:, None, None]
+        arrays.maximum(radial, (y_device - floor)[:, None, None], out=radial)
+        arrays.minimum(volume, radial, out=volume)
+    del radial
+
+    sigma = .8 * reference_step / step
+    if device == 'cpu':
+        gaussian_filter(volume, sigma, output=volume)
+        return volume
+    return _smooth_cuda_field(volume, sigma).cpu().numpy()
+
+
+def _smooth_cuda_field(volume, sigma):
+    """Apply a separable Gaussian with reflected edges and one scratch volume."""
+    import torch
+
+    radius = int(4 * sigma + .5)
+    weights = np.exp(-.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    weights /= weights.sum()
+    scratch = torch.empty_like(volume)
+    for axis in range(volume.ndim):
+        source = volume.movedim(axis, 0)
+        target = scratch.movedim(axis, 0)
+        target.copy_(source).mul_(float(weights[radius]))
+        for shift, weight in enumerate(weights[radius+1:], start=1):
+            alpha = float(weight)
+            target[shift:].add_(source[:-shift], alpha=alpha)
+            target[:-shift].add_(source[shift:], alpha=alpha)
+            target[:shift].add_(source[:shift].flip((0,)), alpha=alpha)
+            target[-shift:].add_(source[-shift:].flip((0,)), alpha=alpha)
+        volume, scratch = scratch, volume
+    return volume

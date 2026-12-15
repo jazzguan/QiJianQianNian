@@ -44,8 +44,14 @@
 
 ## 模型与形态
 
-TripoSR 默认自动选择 CUDA，未检测到兼容 GPU 时回退 CPU；默认等值面分辨率128。U2NetP 由轻量 ONNX Runtime 会话直接执行并在进程内复用，避免 rembg 默认导入 PyMatting/Numba 带来的长时间初始化。完整网格用于几何测量，浏览版本简化至最多18,000面；两个版本均嵌入原照片的正面纹饰贴图。三维展示统一高度30；实际馆藏尺寸保留在measurementsText。
+TripoSR 默认自动选择 CUDA，未检测到兼容 GPU 时回退 CPU；默认等值面分辨率192。U2NetP 由轻量 ONNX Runtime 会话直接执行并在进程内复用，避免 rembg 默认导入 PyMatting/Numba 带来的长时间初始化。完整网格用于几何测量，浏览版本简化至最多18,000面；两个版本均嵌入原照片的正面纹饰贴图。三维展示统一高度30；实际馆藏尺寸保留在measurementsText。
 
 photo_surface.py将正面照片投影到模型，并关于前后分界平面镜像到背面，按器物高度和水平曲面位置计算UV，保持侧面衔接。GLB采用KHR_materials_unlit，避免照片中已有的明暗被二次照明改变。update_surfaces.py可在本机为已下载的馆藏及已完成的上传模型重新生成纹理，无需再次调用云端服务。
+
+### 重建馆藏高清 GLB
+
+在 `backend` 目录运行 `python update_surfaces.py --catalog-textures --device cuda`，可重烘焙馆藏的贴图和 PBR 材质。批量重建和批量贴图都会跳过 v13，按编号指定单件时会更新该件。运行 `python update_surfaces.py --retouch-artifact cma-140187 --device cuda` 可处理单件。需要同时重建几何时使用 `--collection-only` 或 `--artifact <id>`。`--device auto` 自动检测 CUDA，`--device cpu` 使用 CPU。
+
+馆藏去光照需要支持 `MarigoldIntrinsicsPipeline` 的 `diffusers`（实测 0.39.0）。首次运行会缓存 Hugging Face 模型 `prs-eth/marigold-iid-lighting-v1-1` 的 FP16 权重。管线仅使用估计的漫反射颜色生成 4096 × 4096 Albedo，沿器身水平重复两次并接合。高光由 GLB 的粗糙度、清漆层和运行时光照产生。高清 `.print.jpg` 用于颜色输入，器口、器身及附件标注对应基础 `.jpg`。三维复原的上传模型走独立单图管线。
 
 热力图以表面法线和假设相机方向计算可观测性指标。TripoSR 源码与许可证从[官方仓库](https://github.com/VAST-AI-Research/TripoSR)下载；setup_triposr.py 在源码目录增加 scikit-image marching cubes 的 CPU 适配模块。

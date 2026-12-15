@@ -12,6 +12,8 @@ export function asCurrent(model: ModelInfo): CurrentPorcelain {
     imageUrl: model.porcelain.imageUrl ?? null,
     modelUrl: model.modelUrl,
     previewUrl: model.mode === 'multiview' ? undefined : model.previewUrl,
+    mode: model.mode,
+    saved: model.saved,
     engine: model.engine,
     heatmapUrl: model.heatmapUrl,
     source: 'uploaded',
@@ -38,6 +40,14 @@ export const PorcelainReconstructionService = {
   },
   getTask(taskId: string): Promise<ReconstructTask> {
     return request('/task/' + taskId)
+  },
+  importGlb(file: File): Promise<ModelInfo> {
+    const body = new FormData()
+    body.append('file', file)
+    return request('/models/import', { method: 'POST', body })
+  },
+  getGlbPresets(): Promise<{ items: { taskId: string; name: string }[] }> {
+    return request('/models/presets')
   },
   /** 环绕建档：2～40 张多视角照片，走摄影测量（Meshroom）。 */
   async reconstructMultiview(files: File[]): Promise<ReconstructTask> {

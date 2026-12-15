@@ -35,9 +35,11 @@ export function PorcelainModelManagerProvider({
       if (id)
         PorcelainReconstructionService.getModel(id)
           .then((m) => {
-            if (alive) setValue(asCurrent(m))
+            if (alive && localStorage.getItem(key) === id) setValue(asCurrent(m))
           })
-          .catch(() => localStorage.removeItem(key))
+          .catch(() => {
+            if (alive && localStorage.getItem(key) === id) localStorage.removeItem(key)
+          })
     }
     return () => {
       alive = false

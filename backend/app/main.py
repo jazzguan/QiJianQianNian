@@ -21,6 +21,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import config, storage
 from .comparison_routes import router as comparison_router
+from .glb_import import MAX_GLB_BYTES, glb_model_info
 from .morphology_routes import router as morphology_router
 from .multiview_routes import router as multiview_router
 from .platform_routes import current_user, inspect_image, require_user, router as platform_router
@@ -42,6 +43,7 @@ app.add_middleware(CORSMiddleware, allow_origins=[
                        'http://localhost','https://localhost','capacitor://localhost'],
                    allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
 _worker = threading.Semaphore(1)
+_glb_import_worker = threading.Semaphore(1)
 _file_signing_key = secrets.token_bytes(32)
 MODEL_LOADED = False
 
@@ -115,46 +117,57 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
                 from .front_surface import FrontSurface
                 from .upload_body import round_upload_body
                 from .upload_surface import (
-                    QUICK_SURFACE_VERSION, UPLOAD_SURFACE_VERSION, find_opening, fit_opening, smooth_quick_mesh,
-                    upload_exterior_atlas, upload_texture,
+                    QUICK_SURFACE_VERSION, QUICK_TEXTURE_SIZE, UPLOAD_SURFACE_VERSION, find_opening,
+                    fit_opening, smooth_quick_mesh, smooth_upload_body, upload_hd_texture,
                 )
                 from .upload_topology import preview_preserves_openings, quick_handle_band, refine_upload_topology
                 if engine == 'triposr':
                     mesh = normalize_mesh(smooth_quick_mesh(mesh))
                 try:
                     with Image.open(io.BytesIO(image_bytes)) as image:
-                        surface = FrontSurface(image)
-                    aligned = surface.align_mesh(mesh)
+                        surface = FrontSurface(image, encode_texture=engine != 'hunyuan')
+                    if engine == 'hunyuan':
+                        with Image.open(Path(config.OUTPUT_DIR, f'{task_id}.jpg')) as source:
+                            surface.use_texture_source(source)
+                    aligned = surface.align_mesh(mesh, match_facing=engine == 'hunyuan')
                 except ValueError:
-                    pass
+                    if engine == 'hunyuan' and surface is None:
+                        raise
             if surface is not None:
                 if aligned is not None:
                     mesh = aligned
                 quick = engine == 'triposr'
-                handle_band = quick_handle_band(surface) if quick else None
-                if quick:
-                    mesh = normalize_mesh(smooth_quick_mesh(mesh, passes=4))
-                    mesh = round_upload_body(mesh, surface)
-                    model_method = 'TripoSR 快速重建 · 器身校正与周向纹饰'
-                else:
-                    model_method = 'Hunyuan3D 精细重建 · 照片轮廓校正'
+                handle_band = quick_handle_band(surface)
+                update(task_id,stage='细化器身、器口与环耳',progress=80)
+                model_method = ('快速复原 · 照片轮廓校正' if quick else '精细复原 · 高密度器型细化')
                 mesh, mouth, mouth_status, mouth_source, handle_openings = refine_upload_topology(
-                    mesh, surface, requested_mouth, handle_band=handle_band,
+                    mesh, surface, requested_mouth, handle_band=handle_band if quick else None, fine=not quick,
                 )
-                if mouth is not None and engine == 'hunyuan':
-                    mesh = fit_opening(mesh, surface, mouth)
-                    mouth = find_opening(mesh) or mouth
+                refined = round_upload_body(mesh, surface, handle_band=handle_band, protect_asymmetry=not quick)
+                refined = smooth_upload_body(refined, handle_band, fine=not quick)
+                if mouth is not None:
+                    refined = fit_opening(refined, surface, mouth)
+                candidate_mouth = find_opening(refined)
+                if ((candidate_mouth is None) == (mouth is None)
+                        and preview_preserves_openings(refined, surface, handle_openings, mouth is not None)):
+                    mesh, mouth = refined, candidate_mouth
+                from .catalog_mesh import catalog_device
+                from .catalog_texture import CATALOG_HD_SIZE
+
+                texture_device = catalog_device()
+                texture_size = QUICK_TEXTURE_SIZE if quick else CATALOG_HD_SIZE
                 projection = {
                     **surface.projection, 'version': QUICK_SURFACE_VERSION if quick else UPLOAD_SURFACE_VERSION,
-                    'geometry': 'photo-aligned',
-                    'method': '照片轮廓校正、正面纹饰投影与侧面纹样延续',
+                    'geometry': 'photo-aligned', 'coverage': 'photo-visible-and-estimated',
+                    'method': '器身剖面细化、可见性加权贴图与侧面局部补纹',
                     'mouth': mouth_status, 'mouthSource': mouth_source,
                     'handleOpenings': handle_openings,
+                    'textureSize': [texture_size, texture_size], 'device': texture_device,
                 }
-                if mouth is not None:
-                    projection['method'] += '与器口独立贴图'
-                exterior = upload_exterior_atlas(surface, quick=quick, handle_band=handle_band)
-                texture_mesh = lambda target: upload_texture(target, surface, mouth, exterior, handle_band=handle_band)
+
+                def texture_mesh(target, size=texture_size):
+                    return upload_hd_texture(target, surface, mouth, handle_band=handle_band,
+                                             device=texture_device, size=size)
             else:
                 with Image.open(io.BytesIO(image_bytes)) as image:
                     _, atlas, projection = photo_surface(image)
@@ -164,7 +177,7 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
             uncertainty = vertex_uncertainty(mesh)
             heatmap = make_heatmap_mesh(mesh,uncertainty)
             report=build_report(mesh,uncertainty,(time.time()-started)*1000)
-            update(task_id,stage='写入完整三维模型',progress=90)
+            update(task_id,stage='烘焙纹理与补全侧面' if surface is not None else '写入完整三维模型',progress=90)
             export_photo_model(texture_mesh(mesh.copy()),Path(config.OUTPUT_DIR)/f'{task_id}.glb')
             heatmap.export(str(Path(config.OUTPUT_DIR)/f'{task_id}.heatmap.glb'))
             update(task_id,stage='简化浏览网格',progress=93)
@@ -174,7 +187,8 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
                         or not preview_preserves_openings(low, surface, handle_openings, mouth is not None)):
                     low = mesh.copy()
             update(task_id,stage='写入浏览模型',progress=96)
-            export_photo_model(texture_mesh(low),Path(config.OUTPUT_DIR)/f'{task_id}.preview.glb')
+            textured_low = texture_mesh(low, size=1024) if surface is not None else texture_mesh(low)
+            export_photo_model(textured_low,Path(config.OUTPUT_DIR)/f'{task_id}.preview.glb')
             update(task_id,stage='计算形态参数',progress=98)
             shape = compute_coarse_shape(mesh)
             from .morphology import measure_profile
@@ -190,7 +204,7 @@ def _run_task(task_id, image_bytes, engine=None, requested_mouth='auto'):
                 imageUrl=f'/files/{task_id}/image.jpg',modelUrl=model_url,
                 glaze={'color':'#ede5d3','roughness':.38,'metalness':.05,'clearcoat':.5,'decoration':'plain'})
             if engine in {'triposr', 'hunyuan'}:
-                porcelain['glaze']['bumpScale'] = .075 if engine == 'triposr' else .10
+                porcelain['glaze']['bumpScale'] = .032 if engine == 'triposr' else .040
             update(task_id,status='success',stage='完成',progress=100,porcelain=porcelain,shape=shape,resolvedEngine=engine,
                    report={**report,'elapsedMs':int((time.time()-started)*1000)},textureProjection=projection,
                    modelUrl=model_url,previewUrl=preview_url,
@@ -216,12 +230,16 @@ def startup():
 
 @app.get('/health')
 def health():
+    from .catalog_mesh import catalog_device
+    from .catalog_texture import CATALOG_HD_SIZE
     from .reconstruction_engine import status
     from .triposr_engine import selected_device
     engine_status = status()
     model_ready = engine_status.get('triposrModel',{}).get('status') == 'ready'
     return {'ok':True,'modelLoaded':MODEL_LOADED or model_ready,'device':selected_device(),
-            'visionOptionalForReconstruction':True,**engine_status,**provider_status()}
+            'visionOptionalForReconstruction':True,
+            'catalogTexture': {'device': catalog_device(), 'size': [CATALOG_HD_SIZE, CATALOG_HD_SIZE]},
+            **engine_status,**provider_status()}
 
 
 @app.post('/api/reconstruct')
@@ -231,7 +249,7 @@ async def reconstruct(file: UploadFile=File(...),engine: str=Form(None),mouth: s
     try:
         image = Image.open(io.BytesIO(image_bytes))
         if image.width*image.height>25_000_000: raise HTTPException(413,'图片像素过大')
-        image = ImageOps.exif_transpose(image).convert('RGB'); image.thumbnail((1600,1600))
+        image = ImageOps.exif_transpose(image).convert('RGB')
     except (UnidentifiedImageError,OSError,Image.DecompressionBombError): raise HTTPException(422,'无法读取图片') from None
     from .reconstruction_engine import SINGLE_IMAGE_ENGINES
     requested = (engine or '').strip().lower() or None
@@ -245,8 +263,16 @@ async def reconstruct(file: UploadFile=File(...),engine: str=Form(None),mouth: s
         active = [json.loads(r[0]) for r in db.execute('SELECT data FROM reconstructions WHERE owner_id=?',(user['id'],))]
     if any(x['status']=='processing' for x in active): raise HTTPException(409,'已有重建任务进行中')
     task_id = str(uuid.uuid4())
-    output = io.BytesIO(); image.save(output,format='JPEG',quality=94,subsampling=0)
-    Path(config.OUTPUT_DIR,f'{task_id}.jpg').write_bytes(output.getvalue())
+    photo = Path(config.OUTPUT_DIR, f'{task_id}.jpg')
+    if requested == 'hunyuan':
+        image.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
+        photo.parent.mkdir(parents=True, exist_ok=True)
+        image.save(photo, format='JPEG', quality=96, subsampling=0)
+    image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    image.save(output, format='JPEG', quality=94, subsampling=0)
+    if requested != 'hunyuan':
+        photo.write_bytes(output.getvalue())
     storage.save_reconstruction(task_id,dict(taskId=task_id,status='processing',stage='等待处理',progress=0,created=time.time(),engine=requested or 'auto'),user['id'])
     threading.Thread(target=_run_task,args=(task_id,output.getvalue(),requested,mouth),daemon=True).start()
     return {'taskId':task_id,'status':'processing','engine':requested or 'auto'}
@@ -295,7 +321,61 @@ def delete_task(task_id: str,user=Depends(require_user)):
 def model(task_id: str,user=Depends(require_user)):
     task = owned_task(task_id,user)
     if task['status']!='success': raise HTTPException(409,task.get('error') or '模型尚未完成')
-    return {k:v for k,v in task.items() if k!='owner_id'}
+    with storage.connect() as db:
+        saved = db.execute('SELECT 1 FROM saved_models WHERE user_id=? AND task_id=?',
+                           (user['id'], task_id)).fetchone()
+    return {**{k:v for k,v in task.items() if k!='owner_id'}, 'saved': bool(saved)}
+
+
+@app.post('/api/models/import')
+def import_model(file: UploadFile = File(...), user=Depends(require_user)):
+    filename = Path((file.filename or '').replace('\\', '/')).name
+    if Path(filename).suffix.lower() != '.glb':
+        raise HTTPException(422, '请选择 .glb 文件。')
+    with _glb_import_worker:
+        data = file.file.read(MAX_GLB_BYTES + 1)
+        if len(data) > MAX_GLB_BYTES:
+            raise HTTPException(413, 'GLB 文件不能超过 64 MB。')
+        try:
+            params, fit = glb_model_info(data)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+        task_id = str(uuid.uuid4())
+        model_url = f'/files/{task_id}/mesh.glb'
+        name = Path(filename).stem.strip()[:100] or '导入模型'
+        note = '本地 GLB 导入'
+        porcelain = dict(
+            id=task_id, name=name, dynasty='unknown', dynastyName='年代未定', period='',
+            summary=note, description=note, history='', formFeatures=[], decorationFeatures=[],
+            craftFeatures=[], shape=params['shape'], params=params, parts=[], sources=[],
+            modelFit=fit, modelUrl=model_url, modelMethod=note,
+            glaze={'color': '#ede5d3', 'roughness': .38, 'metalness': .05,
+                   'clearcoat': .5, 'decoration': 'plain'},
+        )
+        task = dict(taskId=task_id, status='success', stage='导入完成', progress=100, mode='glb',
+                    created=time.time(), porcelain=porcelain, modelUrl=model_url, note=note)
+        output = Path(config.OUTPUT_DIR) / f'{task_id}.glb'
+        try:
+            output.write_bytes(data)
+            storage.save_reconstruction(task_id, task, user['id'])
+        except Exception:
+            output.unlink(missing_ok=True)
+            raise
+    return {**task, 'saved': False}
+
+
+@app.get('/api/models/presets')
+def model_presets(user=Depends(require_user)):
+    with storage.connect() as db:
+        rows = db.execute(
+            '''SELECT r.id, json_extract(r.data, '$.porcelain.name') AS name
+               FROM saved_models s JOIN reconstructions r ON s.task_id=r.id AND s.user_id=r.owner_id
+               WHERE s.user_id=? AND json_extract(r.data, '$.mode')='glb'
+               ORDER BY s.created DESC, s.rowid DESC''',
+            (user['id'],),
+        ).fetchall()
+    return {'items': [{'taskId': row['id'], 'name': row['name']} for row in rows]}
 
 
 @app.get('/api/models')

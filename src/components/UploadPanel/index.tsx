@@ -15,6 +15,7 @@ export type ReconstructMode = "auto" | "hunyuan";
 interface UploadPanelProps {
   onReconstruct: (file: File, mouth: MouthChoice) => void;
   loading?: boolean;
+  disabled?: boolean;
   mode?: ReconstructMode;
   onModeChange?: (mode: ReconstructMode) => void;
   hunyuanAvailable?: boolean;
@@ -23,11 +24,13 @@ interface UploadPanelProps {
 export function UploadPanel({
   onReconstruct,
   loading,
+  disabled,
   mode = "auto",
   onModeChange,
   hunyuanAvailable = true,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const blocked = loading || disabled;
   const cameraRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [mouth, setMouth] = useState<MouthChoice>("auto");
@@ -344,20 +347,20 @@ export function UploadPanel({
             {
               value: "auto" as const,
               title: "快速",
-              detail: "TripoSR · 照片轮廓校正",
+              detail: "照片轮廓校正 · 2K 贴图",
               hint: "适合快速查看器型与纹饰",
             },
             {
               value: "hunyuan" as const,
               title: "精细",
-              detail: "约 1 分钟 · 约 50 万面",
-              hint: "结构更完整，适合看细节",
+              detail: "高密度器型细化 · 4K 贴图",
+              hint: "适合查看器口、附件和纹饰",
             },
           ]
         ).map((item) => {
           const selected = mode === item.value;
           const disabled =
-            loading || (item.value === "hunyuan" && !hunyuanAvailable);
+            blocked || (item.value === "hunyuan" && !hunyuanAvailable);
           return (
             <button
               key={item.value}
@@ -389,7 +392,7 @@ export function UploadPanel({
       </div>
       {mode === "hunyuan" && hunyuanAvailable && (
         <p className="-mt-1 text-[11px] leading-5 text-ink-soft">
-          精细模式第一次使用要先加载模型，约 2–3 分钟；之后每次 1 分钟左右。
+          精细模式会执行更多推理和网格细化，首次使用还需加载模型。
         </p>
       )}
 
@@ -463,7 +466,7 @@ export function UploadPanel({
         <button
           type="button"
           className="btn-gold"
-          disabled={picking || loading}
+          disabled={picking || blocked}
           onClick={() => void takePhoto()}
         >
           {picking ? "请稍候…" : "手机拍照"}
@@ -471,7 +474,7 @@ export function UploadPanel({
         <button
           type="button"
           className="btn-ghost"
-          disabled={picking || loading}
+          disabled={picking || blocked}
           onClick={() => void choosePhoto()}
         >
           从相册选择
@@ -526,7 +529,7 @@ export function UploadPanel({
           <select
             className="min-w-0 flex-1 rounded border border-ink/20 bg-transparent px-2 py-2 text-ink"
             value={mouth}
-            disabled={loading}
+            disabled={blocked}
             onChange={(event) => setMouth(event.target.value as MouthChoice)}
           >
             <option value="auto">自动判断</option>
@@ -538,7 +541,7 @@ export function UploadPanel({
       <button
         type="button"
         className="btn-gold disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={!file || loading}
+        disabled={!file || blocked}
         onClick={() => file && onReconstruct(file, mouth)}
       >
         {loading ? "正在复原…" : "开始三维复原"}

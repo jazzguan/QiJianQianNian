@@ -1,5 +1,6 @@
 """照片前景轮廓与前后镜像纹饰投影，保持照片颜色和上下方向。"""
 import io
+import tempfile
 import time
 from pathlib import Path
 
@@ -132,99 +133,211 @@ def attach_photo_texture(mesh, atlas, uv):
     return mesh
 
 
-def export_photo_model(mesh,path):
-    from pygltflib import GLTF2
-    path=Path(path)
-    temporary=path.with_name(f'.{path.stem}.building.glb')
+def export_photo_model(mesh, path, *, clearcoat=None, coat_roughness=.26):
+    from trimesh.exchange.gltf import export_glb
+
+    def material_extensions(document):
+        if clearcoat is None:
+            name, values = 'KHR_materials_unlit', {}
+        else:
+            name = 'KHR_materials_clearcoat'
+            values = {'clearcoatFactor': clearcoat, 'clearcoatRoughnessFactor': coat_roughness}
+        for material in document.get('materials', ()):
+            settings = values.copy()
+            if clearcoat is not None:
+                if 'normalTexture' in material:
+                    settings['clearcoatNormalTexture'] = {**material['normalTexture'], 'scale': .7}
+                coverage = material.get('pbrMetallicRoughness', {}).get('metallicRoughnessTexture')
+                if coverage is not None:
+                    # The catalog packs coat coverage into the red channel.
+                    settings['clearcoatTexture'] = coverage.copy()
+            material.setdefault('extensions', {})[name] = settings
+        used = document.setdefault('extensionsUsed', [])
+        if name not in used:
+            used.append(name)
+
+    path = Path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f'.{path.stem}-', suffix='.glb', delete=False) as output:
+        temporary = Path(output.name)
     try:
-        mesh.export(str(temporary))
-        gltf=GLTF2().load_binary(str(temporary))
-        for material in gltf.materials:
-            material.extensions={**(material.extensions or {}),'KHR_materials_unlit':{}}
-        gltf.extensionsUsed=list(dict.fromkeys([*(gltf.extensionsUsed or []),'KHR_materials_unlit']))
-        gltf.save_binary(str(temporary))
+        temporary.write_bytes(export_glb(mesh, include_normals=True if clearcoat is not None else None,
+                                         tree_postprocessor=material_extensions))
         for retry in range(5):
             try:
                 temporary.replace(path)
                 break
             except OSError:
-                if retry==4:raise
+                if retry == 4:
+                    raise
                 time.sleep(.2)
     finally:
-        if temporary.exists():temporary.unlink()
+        temporary.unlink(missing_ok=True)
 
 
-def collection_surface(artifact,media):
-    from .catalog_handles import CATALOG_HANDLES, build_catalog_handle_mesh, prepare_catalog_surface
-    from .catalog_mouths import CATALOG_MOUTHS, build_catalog_vessel
-    from .catalog_texture import catalog_texture_version, texture_catalog_mesh
+CATALOG_DETAIL_VERSION = 17
+CATALOG_CALIBRATED_VERSION = 20
+# Base roughness, clearcoat coverage, and clearcoat roughness for each finish.
+_CATALOG_GLAZE = {
+    'cma-111799': (.46, .33, .35),
+    'cma-134979': (.40, .39, .33),
+    'cma-140168': (.44, .32, .34),
+    'cma-140187': (.37, .46, .30),
+    'cma-284746': (.43, .35, .30),
+    'cma-311692': (.41, .38, .29),
+    'cma-93946': (.36, .43, .29),
+}
+_CATALOG_DETAIL_OVERRIDES = {'cma-119577': 18, **dict.fromkeys(_CATALOG_GLAZE, CATALOG_CALIBRATED_VERSION)}
+
+
+def _collection_photo(media, name, handles):
+    from .catalog_handles import prepare_catalog_surface
+
+    with Image.open(media / f'{name}.jpg') as image:
+        surface = prepare_catalog_surface(image, handles, encode_texture=False)
+    print_photo = media / f'{name}.print.jpg'
+    if print_photo.is_file():
+        with Image.open(print_photo) as image:
+            surface.use_texture_source(image)
+    return surface
+
+
+def _save_catalog_albedo(artifact, mesh, atlas, media, *, normal=None, glaze_map=None, occlusion=None):
+    name = artifact['id']
+    glaze = artifact.get('glaze', {})
+    roughness = float(np.clip(glaze.get('roughness', .38), .22, .75))
+    clearcoat = float(np.clip(glaze.get('clearcoat', .5), 0, 1))
+    roughness, clearcoat, coat_roughness = _CATALOG_GLAZE.get(name, (roughness, clearcoat, .26))
+    # Average the normals across duplicated UV seam vertices, without merging
+    # the vertices in the exported mesh or changing their texture coordinates.
+    points, welded = np.unique(mesh.vertices, axis=0, return_inverse=True)
+    welded = welded.reshape(-1)
+    normals = trimesh.geometry.weighted_vertex_normals(
+        len(points), welded[mesh.faces], mesh.face_normals, mesh.face_angles,
+    )
+    mesh.vertex_normals = normals[welded]
+    attach_photo_texture(mesh, atlas, mesh.visual.uv)
+    material = mesh.visual.material
+    material.name = 'Ceramic albedo'
+    material.roughnessFactor = 1.0 if glaze_map is not None else roughness
+    material.metallicRoughnessTexture = glaze_map
+    material.normalTexture = normal
+    material.occlusionTexture = occlusion
+    export_photo_model(mesh, media / f'{name}.detail.glb', clearcoat=clearcoat, coat_roughness=coat_roughness)
+    atlas.save(media / f'{name}.texture.jpg', quality=97, subsampling=0)
+
+
+def _catalog_albedo_projection(projection, name, *, normal, glaze_map):
+    from .catalog_albedo import ALBEDO_MODEL
+
+    version = _CATALOG_DETAIL_OVERRIDES.get(name, CATALOG_DETAIL_VERSION)
+    detail = {**projection, 'version': version, 'method': '高清原照光照校正与水平周期贴图',
+              'coverage': 'periodic-photo', 'albedoModel': ALBEDO_MODEL, 'horizontalRepeats': 2}
+    detail.pop('surfaceDetail', None)
+    if normal is not None:
+        detail['surfaceDetail'] = {'cma-111799': 'photo-crackle-normal',
+                                   'cma-119577': 'photo-relief-normal'}.get(name, 'photo-engraving-normal')
+    if glaze_map is not None:
+        detail['surfaceRoughness'] = 'glaze-and-exposed-clay'
+    return detail
+
+
+def collection_surface(artifact, media, *, device='auto'):
+    from .catalog_albedo import catalog_relief_normal, collection_albedo
+    from .catalog_handles import CATALOG_HANDLES, build_catalog_handle_mesh
+    from .catalog_mesh import catalog_device, fit_detail_faces
+    from .catalog_mouths import (CATALOG_FEET, CATALOG_FOOT_RECESSES, CATALOG_MOUTHS,
+                                 CATALOG_RIBS, build_catalog_vessel)
+    from .catalog_texture import catalog_cavity_occlusion, catalog_glaze_map, texture_catalog_hd
+    from .morphology import measure_profile
     from .uncertainty import compute_coarse_shape
-    image_path=Path(media)/f'{artifact["id"]}.jpg'
-    handles = CATALOG_HANDLES.get(artifact['id'])
-    with Image.open(image_path) as image:
-        surface = prepare_catalog_surface(image, handles)
-    mouth = CATALOG_MOUTHS.get(artifact['id'])
+
+    media = Path(media)
+    name = artifact['id']
+    handles = CATALOG_HANDLES.get(name)
+    mouth = CATALOG_MOUTHS.get(name)
+    foot = CATALOG_FEET.get(name)
+    surface = _collection_photo(media, name, handles)
+    device = catalog_device(device)
     if handles:
-        mesh = build_catalog_handle_mesh(surface, handles, mouth)
+        mesh = build_catalog_handle_mesh(surface, handles, mouth, device=device, high_detail=True, foot=foot)
     elif mouth:
-        mesh = build_catalog_vessel(surface, mouth)
+        mesh = build_catalog_vessel(surface, mouth, device=device, high_detail=True, foot=foot,
+                                    recess=CATALOG_FOOT_RECESSES.get(name), ribs=CATALOG_RIBS.get(name))
     else:
         mesh = surface.build_mesh()
+
+    mesh = fit_detail_faces(mesh)
     profile = compute_coarse_shape(mesh, n=128)
-    model_method = '馆藏正面轮廓复原 · 厚度估计'
+    albedo, relief = collection_albedo(media, name, surface, device=device)
+    detail = texture_catalog_hd(mesh, surface, handles, mouth=mouth, device=device, albedo=albedo,
+                                artifact_id=name)
+    atlas = detail.visual.material.baseColorTexture
+    layout = atlas.info['catalog_hd_layout']
+    normal = catalog_relief_normal(surface, relief, mouth=mouth, layout=layout, device=device,
+                                   artifact_id=name, spec=handles, atlas=atlas)
+    glaze = _CATALOG_GLAZE.get(name)
+    glaze_map = catalog_glaze_map(atlas, layout, name, glaze[0]) if glaze else None
+    occlusion = catalog_cavity_occlusion(layout, mouth, surface.projection['sourceBounds']) if glaze else None
+    _save_catalog_albedo(artifact, detail, atlas, media, normal=normal, glaze_map=glaze_map, occlusion=occlusion)
+    projection = _catalog_albedo_projection(surface.projection, name, normal=normal, glaze_map=glaze_map)
+    projection.update(device=device, textureSize=list(atlas.size), triangleCount=len(detail.faces),
+                      chartLayout=layout)
     if mouth:
-        if handles:
-            preview = mesh.simplify_quadric_decimation(face_count=52000)
-            if preview.is_watertight and preview.euler_number == mesh.euler_number:
-                mesh = preview
-        mesh = texture_catalog_mesh(mesh, surface, handles, mouth=mouth)
-        surface.projection.update(
-            version=catalog_texture_version(mouth),
-            method='正面照片投影、侧面纹样补全与器口独立贴图',
-            mouth='open' if mouth.opening else 'covered',
-        )
+        projection['mouth'] = 'open' if mouth.opening else 'covered'
         model_method = '馆藏照片复原 · 口沿校准与内壁估计' if mouth.opening else '馆藏照片复原 · 保留可见盖形'
     else:
-        if len(mesh.faces) > 24000:
-            mesh = mesh.simplify_quadric_decimation(face_count=24000)
-        mesh = surface.texture(mesh)
-    mesh.visual.material.baseColorTexture.save(Path(media)/f'{artifact["id"]}.texture.jpg',quality=95,subsampling=0)
-    export_photo_model(mesh,Path(media)/f'{artifact["id"]}.glb')
-    from .morphology import measure_profile
-    return {**artifact,'shape':profile,'params':measure_profile(profile),
-        'modelUrl':f'/media/{artifact["id"]}.glb?v=photo-{surface.projection["version"]}',
-        'textureProjection':surface.projection,'modelMethod':model_method}
-
-
-def retouch_collection_texture(artifact, media):
-    from .catalog_handles import CATALOG_HANDLES, prepare_catalog_surface
-    from .catalog_mouths import CATALOG_MOUTHS
-    from .catalog_texture import catalog_atlas, catalog_texture_version
-    existing = artifact.get('textureProjection') or {}
-    registered_mouth = existing.get('mouth') is not None
-    if not registered_mouth and existing.get('geometry') == 'front-silhouette':
-        raise ValueError('此模型采用正面投影，侧面纹饰过渡适用于环绕纹理模型。')
-    name = artifact['id']
-    spec = CATALOG_HANDLES.get(name) if registered_mouth else None
-    mouth = CATALOG_MOUTHS.get(name) if registered_mouth else None
-    version = catalog_texture_version(mouth)
-    if mouth and mouth.profile and existing.get('version') != version:
-        return collection_surface(artifact, media)
-    with Image.open(Path(media) / f'{name}.jpg') as image:
-        surface = prepare_catalog_surface(image, spec)
-    mesh_path = Path(media) / f'{name}.glb'
-    mesh = trimesh.load_mesh(mesh_path, process=False)
-    mesh = attach_photo_texture(mesh, catalog_atlas(surface, spec, mouth=mouth), mesh.visual.uv)
-    export_photo_model(mesh, mesh_path)
-    mesh.visual.material.baseColorTexture.save(Path(media) / f'{name}.texture.jpg', quality=95, subsampling=0)
+        model_method = '馆藏正面轮廓复原 · 厚度估计'
+    params = measure_profile(profile)
+    artifact = artifact.copy()
+    artifact.pop('modelPreviewUrl', None)
     return {
         **artifact,
-        'modelUrl': f'/media/{name}.glb?v=photo-{version}',
-        'textureProjection': {
-            **existing,
-            'version': version,
-            'sourceBounds': surface.projection['sourceBounds'],
-            'method': '正面照片投影、侧面纹样补全与器口独立贴图' if mouth
-                      else '正面照片投影、侧面连续纹样补全与背面估计',
-        },
+        'shape': params['shape'],
+        'params': params,
+        'modelUrl': f"/media/{name}.detail.glb?v=photo-{projection['version']}",
+        'textureProjection': projection,
+        'modelMethod': model_method,
     }
+
+
+def retouch_collection_texture(artifact, media, *, device='auto'):
+    from .catalog_albedo import catalog_relief_normal, collection_albedo
+    from .catalog_handles import CATALOG_HANDLES
+    from .catalog_mesh import catalog_device
+    from .catalog_mouths import CATALOG_MOUTHS
+    from .catalog_texture import catalog_atlas_hd, catalog_cavity_occlusion, catalog_glaze_map
+
+    existing = artifact.get('textureProjection') or {}
+    calibrated = artifact['id'] in _CATALOG_GLAZE
+    if 'chartLayout' not in existing or (calibrated and existing.get('version', 0) < CATALOG_CALIBRATED_VERSION):
+        return collection_surface(artifact, media, device=device)
+
+    media = Path(media)
+    name = artifact['id']
+    spec = CATALOG_HANDLES.get(name)
+    mouth = CATALOG_MOUTHS.get(name)
+    surface = _collection_photo(media, name, spec)
+    if existing.get('sourceBounds') != surface.projection['sourceBounds']:
+        raise ValueError(f'{name} 的照片裁切已变化，请完整重建网格和 UV。')
+    device = catalog_device(device)
+    albedo, relief = collection_albedo(media, name, surface, device=device)
+    layout = existing['chartLayout']
+    atlas = catalog_atlas_hd(surface, spec, mouth=mouth, layout=layout, device=device, albedo=albedo,
+                             artifact_id=name)
+    normal = catalog_relief_normal(surface, relief, mouth=mouth, layout=layout, device=device,
+                                   artifact_id=name, spec=spec, atlas=atlas)
+    mesh = trimesh.load_mesh(media / f'{name}.detail.glb', process=False)
+    glaze = _CATALOG_GLAZE.get(name)
+    glaze_map = catalog_glaze_map(atlas, layout, name, glaze[0]) if glaze else None
+    occlusion = catalog_cavity_occlusion(layout, mouth, surface.projection['sourceBounds']) if glaze else None
+    _save_catalog_albedo(artifact, mesh, atlas, media, normal=normal, glaze_map=glaze_map, occlusion=occlusion)
+    projection = _catalog_albedo_projection({**existing, 'device': device, 'textureSize': list(atlas.size)},
+                                           name, normal=normal, glaze_map=glaze_map)
+    projection.pop('previewChartLayout', None)
+    projection.pop('textureSourceSize', None)
+    if 'textureSourceSize' in surface.projection:
+        projection['textureSourceSize'] = surface.projection['textureSourceSize']
+    artifact = artifact.copy()
+    artifact.pop('modelPreviewUrl', None)
+    return {**artifact, 'modelUrl': f"/media/{name}.detail.glb?v=photo-{projection['version']}",
+            'textureProjection': projection}

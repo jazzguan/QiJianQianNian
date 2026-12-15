@@ -150,7 +150,7 @@ export default function TimelinePage() {
                   shape={item.shape}
                   glaze={item.glaze}
                   modelUrl={item.modelUrl}
-                  photoTexture={!!item.textureProjection}
+                  textureProjection={item.textureProjection}
                   showControls
                 />
               </div>

@@ -49,8 +49,8 @@ export interface Porcelain {
   description: string
   shape: ShapeProfile
   glaze: GlazeStyle
-  /** 未来后端返回的真实 GLB 地址，前端优先使用，缺省时回退到程序化轮廓 */
   modelUrl?: string
+  modelFit?: { offset: [number, number, number]; scale: number }
   imageUrl?: string
   params: PorcelainParams
   formFeatures: string[]
@@ -68,12 +68,13 @@ export interface Porcelain {
   textureProjection?: {
     version: number
     geometry?: 'front-silhouette' | 'photo-aligned'
-    coverage: 'front-half' | 'symmetric-full'
+    coverage: 'front-half' | 'symmetric-full' | 'photo-visible-and-estimated' | 'periodic-photo'
     method: string
     sourceBounds: number[]
     mouth?: 'open' | 'covered' | 'unknown'
     mouthSource?: 'photo' | 'user' | 'uncertain'
     handleOpenings?: number
+    textureSize?: [number, number]
   }
 }
 
@@ -180,7 +181,8 @@ export interface ReconstructTask {
 
 /** 三维重建得到的模型信息。modelUrl 为真实 GLB 地址，Mock 时为 null（用程序化轮廓）。 */
 export interface ModelInfo {
-  mode?: 'multiview'
+  mode?: 'multiview' | 'glb'
+  saved?: boolean
   engine?: string
   /** 程序化兜底瓷器（Mock 或真实后端缺失时用于展示/识别） */
   porcelain: Porcelain
@@ -226,6 +228,8 @@ export interface CurrentPorcelain {
   imageUrl: string | null
   modelUrl: string | null
   previewUrl?: string
+  mode?: ModelInfo['mode']
+  saved?: boolean
   engine?: ModelInfo['engine']
   heatmapUrl?: string | null
   source: ModelSource

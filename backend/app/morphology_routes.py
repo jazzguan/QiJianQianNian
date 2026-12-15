@@ -57,7 +57,13 @@ def authorize_model(model_url,request):
 def measure(artifact_id=None, model_url=None):
     try:
         if model_url:
-            scene = trimesh.load(local_model_path(model_url), force="scene", process=False)
+            path = local_model_path(model_url)
+            task = storage.reconstruction(path.stem)
+            if task and task.get('mode') == 'glb':
+                result = measure_profile(task['porcelain']['shape'])
+                result['method'] = '由导入 GLB 轮廓估算'
+                return result
+            scene = trimesh.load(path, force="scene", process=False)
             # dump 合并应用每个节点的变换。
             return measure_mesh(scene.to_geometry())
         item = catalog().get(artifact_id)

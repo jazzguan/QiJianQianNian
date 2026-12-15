@@ -12,6 +12,8 @@ import { useAuth } from "../../stores/Platform";
 import { backendEndpoint, request } from "../../api/client";
 import type { ModelInfo, MouthChoice, ReconstructTask } from "../../types/porcelain";
 
+const GLB_MAX_BYTES = 64 * 1024 * 1024;
+
 interface ModelPreloadStatus {
   status: "idle" | "loading" | "ready" | "error";
   stage: string;
@@ -27,12 +29,16 @@ export default function Reconstruction() {
     [result, setResult] = useState<ModelInfo | null>(null),
     [error, setError] = useState(""),
     [heatmap, setHeatmap] = useState(false),
-    [saved, setSaved] = useState(false),
     [confirmDelete, setConfirmDelete] = useState(false),
+    [presetItems, setPresetItems] = useState<{ taskId: string; name: string }[]>([]),
+    [glbAction, setGlbAction] = useState<"import" | "restore" | null>(null),
+    [starting, setStarting] = useState(false),
+    [updatingModel, setUpdatingModel] = useState(false),
     [mode, setMode] = useState<ReconstructMode>("auto"),
     [hunyuanAvailable, setHunyuanAvailable] = useState(true),
     [preload, setPreload] = useState<ModelPreloadStatus | null>(null);
   const active = useRef(true);
+  const glbInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -73,6 +79,7 @@ export default function Reconstruction() {
     };
   }, []);
   const loading = task?.status === "processing";
+  const busy = !!loading || starting || !!glbAction || updatingModel;
   // 只在"纯加载"阶段用不定进度条；图像分割、结构推理这些阶段照实给百分比。
   const preparingModel =
     !!loading &&
@@ -109,6 +116,15 @@ export default function Reconstruction() {
     }
   }
   useEffect(() => {
+    let alive = true;
+    setPresetItems([]);
+    if (user)
+      service.getGlbPresets()
+        .then(({ items }) => { if (alive) setPresetItems(items); })
+        .catch((e: Error) => { if (alive) setError(e.message); });
+    return () => { alive = false; };
+  }, [user?.id]);
+  useEffect(() => {
     if (!user) return;
     const id = localStorage.getItem("qjqn-pending:" + user.id);
     if (id) {
@@ -117,49 +133,108 @@ export default function Reconstruction() {
     }
   }, [user?.id]);
   async function upload(file: File, mouth: MouthChoice) {
+    if (busy) return;
     setError("");
     setResult(null);
-    setSaved(false);
+    setHeatmap(false);
+    setConfirmDelete(false);
+    setStarting(true);
     try {
       const created = await service.reconstruct(file, mode, mouth);
-      setTask(created);
       localStorage.setItem("qjqn-pending:" + user?.id, created.taskId);
+      if (!active.current) return;
+      setTask(created);
+      setStarting(false);
       await watch(created.taskId);
     } catch (e) {
-      setError((e as Error).message);
-      setTask(null);
+      if (active.current) {
+        setError((e as Error).message);
+        setTask(null);
+      }
+    } finally {
+      if (active.current) setStarting(false);
     }
   }
-  async function remove() {
-    if (!result) return;
+
+  async function openGlb(fileOrId: File | string) {
+    if (busy) return;
+    const importing = typeof fileOrId !== "string";
+    if (importing && (!/\.glb$/i.test(fileOrId.name) || fileOrId.size > GLB_MAX_BYTES)) {
+      setError("请选择不超过 64 MiB 的 .glb 文件。");
+      return;
+    }
+    setError("");
+    setGlbAction(importing ? "import" : "restore");
     try {
-      await service.deleteModel(result.porcelain.id);
+      const model = importing ? await service.importGlb(fileOrId) : await service.getModel(fileOrId);
+      if (!active.current) return;
+      setTask(null);
+      setHeatmap(false);
+      setConfirmDelete(false);
+      setResult(model);
+      setCurrent(asCurrent(model));
+    } catch (e) {
+      if (active.current) setError((e as Error).message);
+    } finally {
+      if (active.current) setGlbAction(null);
+    }
+  }
+
+  async function save(model: ModelInfo) {
+    setError("");
+    setUpdatingModel(true);
+    const taskId = model.porcelain.id;
+    try {
+      await request("/models/" + taskId + "/save", { method: "POST" });
+      if (!active.current) return;
+      const savedModel = { ...model, saved: true };
+      setResult(savedModel);
+      setCurrent(asCurrent(savedModel));
+      if (model.mode === "glb")
+        setPresetItems((items) => [{ taskId, name: model.porcelain.name }, ...items.filter((item) => item.taskId !== taskId)]);
+    } catch (e) {
+      if (active.current) setError((e as Error).message);
+    } finally {
+      if (active.current) setUpdatingModel(false);
+    }
+  }
+
+  async function remove(model: ModelInfo) {
+    setError("");
+    setUpdatingModel(true);
+    try {
+      const id = model.porcelain.id;
+      await service.deleteModel(id);
+      if (!active.current) return;
+      setPresetItems((items) => items.filter((item) => item.taskId !== id));
       setResult(null);
       setTask(null);
       clearCurrent();
-      setSaved(false);
       setConfirmDelete(false);
     } catch (e) {
-      setError((e as Error).message);
+      if (active.current) setError((e as Error).message);
+    } finally {
+      if (active.current) setUpdatingModel(false);
     }
   }
-  const shown =
+  const shown: ModelInfo | null =
     result ??
     (current?.porcelain
       ? {
           porcelain: current.porcelain,
           modelUrl: current.modelUrl,
           previewUrl: current.previewUrl,
+          mode: current.mode,
+          saved: current.saved,
           engine: current.engine,
           heatmapUrl: current.heatmapUrl,
           report: current.report,
           note: "",
         }
       : null);
-  const preferFullMesh = result?.mode === "multiview" || shown?.engine === "hunyuan";
-  const viewerModelUrl = preferFullMesh
-    ? shown?.modelUrl ?? shown?.previewUrl
-    : shown?.previewUrl ?? shown?.modelUrl;
+  const shownResult = result ?? (shown?.mode === "glb" ? shown : null);
+  const imported = shown?.mode === "glb";
+  const viewerModelUrl = shown?.modelUrl ?? shown?.previewUrl;
   const mouthProjection = shown?.porcelain.textureProjection;
   const mouthLabel = mouthProjection?.mouthSource && {
     open: "敞口",
@@ -205,18 +280,65 @@ export default function Reconstruction() {
       {!user ? (
         <div className="panel mt-8 p-5">
           <Link className="btn-gold w-full" to="/auth?next=/reconstruction">
-            登录后上传并保存模型
+            登录后上传照片、导入或保存模型
           </Link>
         </div>
       ) : (
         <div className="mt-6 grid gap-5 sm:mt-8 sm:gap-8 lg:grid-cols-[340px_1fr]">
-          <UploadPanel
-            loading={!!loading}
-            onReconstruct={upload}
-            mode={mode}
-            onModeChange={setMode}
-            hunyuanAvailable={hunyuanAvailable}
-          />
+          <div className="space-y-4">
+            <div className="panel space-y-3 p-4 sm:p-6">
+              <h2 className="font-display text-lg">GLB 模型</h2>
+              <input
+                ref={glbInput}
+                type="file"
+                accept=".glb,model/gltf-binary"
+                hidden
+                disabled={busy}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void openGlb(file);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-ghost w-full"
+                disabled={busy}
+                onClick={() => glbInput.current?.click()}
+              >
+                导入 GLB
+              </button>
+              {presetItems.length > 0 && (
+                <label className="block space-y-1 text-xs text-ink-soft">
+                  <span>已保存的预设</span>
+                  <select
+                    className="field w-full"
+                    disabled={busy}
+                    value={presetItems.some((item) => item.taskId === shown?.porcelain.id) ? shown?.porcelain.id : ""}
+                    onChange={(event) => {
+                      if (event.target.value) void openGlb(event.target.value);
+                    }}
+                  >
+                    <option value="" disabled>选择预设</option>
+                    {presetItems.map((item) => (
+                      <option key={item.taskId} value={item.taskId}>{item.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {glbAction && <p role="status" className="text-sm text-ink-soft">
+                {glbAction === "import" ? "正在导入 GLB…" : "正在打开预设…"}
+              </p>}
+            </div>
+            <UploadPanel
+              loading={!!loading || starting}
+              disabled={!!glbAction || updatingModel}
+              onReconstruct={upload}
+              mode={mode}
+              onModeChange={setMode}
+              hunyuanAvailable={hunyuanAvailable}
+            />
+          </div>
           <div className="panel relative h-[360px] overflow-hidden sm:h-[480px]">
             {loading ? (
               <div className="flex h-full flex-col items-center justify-center gap-4 p-4 sm:gap-5 sm:p-8">
@@ -224,7 +346,7 @@ export default function Reconstruction() {
                 <p role="status">{task?.stage ?? "等待处理"}</p>
                 {mode === "hunyuan" && /结构推理/.test(task?.stage ?? "") && (
                   <p className="text-xs text-ink-soft">
-                    扩散去噪中，通常 30–60 秒；这一步进度条不会动。
+                    正在进行结构推理和高密度采样，耗时随器型和显卡性能变化。
                   </p>
                 )}
                 <progress
@@ -252,26 +374,28 @@ export default function Reconstruction() {
             ) : shown ? (
               <>
                 <PorcelainViewer
-                  photoTexture={!!shown.porcelain.textureProjection}
+                  key={shown.porcelain.id}
+                  textureProjection={shown.porcelain.textureProjection}
                   frontAccurate={!!shown.porcelain.textureProjection?.geometry}
                   modelUrl={viewerModelUrl ?? undefined}
+                  modelFit={shown.porcelain.modelFit}
                   heatmapUrl={shown.heatmapUrl ?? undefined}
-                  showHeatmap={heatmap}
+                  showHeatmap={heatmap && !!shown.heatmapUrl}
                   shape={shown.porcelain.shape}
                   glaze={shown.porcelain.glaze}
                   parts={shown.porcelain.parts}
                   showControls
                 />
-                <button
+                {shown.heatmapUrl && <button
                   className="btn-ghost absolute right-2 top-2 !min-h-9 max-w-36 !px-2 !py-1.5 !text-[11px] sm:right-4 sm:top-4 sm:max-w-none sm:!px-3 sm:!text-xs"
                   onClick={() => setHeatmap(!heatmap)}
                 >
                   {heatmap ? "显示纹理" : "显示可观测性热力图"}
-                </button>
+                </button>}
               </>
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-ink-soft">
-                上传照片后，三维模型将在此显示。
+                上传照片或导入 GLB 后，三维模型将在此显示。
               </div>
             )}
           </div>
@@ -289,48 +413,47 @@ export default function Reconstruction() {
           {mouthProjection?.mouthSource === "photo" && "（根据照片判断）"}
         </p>
       )}
-      {result && (
+      {user && shownResult && !loading && (
         <div className="panel mt-6 space-y-4 p-4 sm:p-6">
-          <h2 className="font-display text-xl">{result.porcelain.name}</h2>
-          <p>识别器型：{result.recognition?.category}</p>
-          {result.porcelain.textureProjection?.geometry && (
+          <h2 className="font-display text-xl">{shownResult.porcelain.name}</h2>
+          {shownResult.porcelain.textureProjection?.textureSize && (
             <p className="text-sm text-ink-soft">
-              正面轮廓和纹饰以照片为依据。想补全侧面、背面和底足细节，可添加同一器物的环绕照片。
+              贴图 {shownResult.porcelain.textureProjection.textureSize.join(" × ")}
             </p>
           )}
-          <p className="text-sm text-ink-soft">
-            {result.recognition?.features.join(" · ")}
-          </p>
+          {shownResult.recognition?.category && <p>识别器型：{shownResult.recognition.category}</p>}
+          {shownResult.porcelain.textureProjection?.geometry && (
+            <p className="text-sm text-ink-soft">
+              {mouthProjection?.coverage === "photo-visible-and-estimated"
+                ? "照片可见区域使用原纹样，其余区域为纹理推断。可补拍环绕照片记录侧面和背面的真实细节。"
+                : "正面轮廓和纹饰以照片为依据。想补全侧面、背面和底足细节，可添加同一器物的环绕照片。"}
+            </p>
+          )}
+          {!!shownResult.recognition?.features.length && <p className="text-sm text-ink-soft">
+            {shownResult.recognition.features.join(" · ")}
+          </p>}
           <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
             <button
               className="btn-gold"
-              disabled={saved}
-              onClick={async () => {
-                try {
-                  await request("/models/" + result.porcelain.id + "/save", {
-                    method: "POST",
-                  });
-                  setSaved(true);
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
+              disabled={busy || shownResult.saved}
+              onClick={() => void save(shownResult)}
             >
-              {saved ? "已保存" : "保存模型"}
+              {shownResult.saved ? (imported ? "已保存为预设" : "已保存")
+                : (imported ? "保存为预设" : "保存模型")}
             </button>
-            <a
-              href={result.modelUrl ?? ""}
-              download={result.porcelain.id + ".glb"}
+            {shownResult.modelUrl && <a
+              href={shownResult.modelUrl}
+              download={(imported ? shownResult.porcelain.name : shownResult.porcelain.id) + ".glb"}
               className="btn-ghost"
             >
               下载完整GLB
-            </a>
-            <Link to="/timeline" className="btn-ghost">
+            </a>}
+            {!imported && <Link to="/timeline" className="btn-ghost">
               寻找历史器型
-            </Link>
-            <Link to={`/multiview?from=${result.porcelain.id}`} className="btn-ghost">
+            </Link>}
+            {shownResult.porcelain.imageUrl && <Link to={`/multiview?from=${shownResult.porcelain.id}`} className="btn-ghost">
               补拍环绕照片
-            </Link>
+            </Link>}
             <Link to="/ai-explain" className="btn-ghost">
               馆藏 AI 讲解
             </Link>
@@ -339,7 +462,8 @@ export default function Reconstruction() {
                 <button
                   type="button"
                   className="btn-ghost border-red-600 text-red-700"
-                  onClick={() => void remove()}
+                  disabled={busy}
+                  onClick={() => void remove(shownResult)}
                 >
                   确认删除
                 </button>
@@ -355,22 +479,23 @@ export default function Reconstruction() {
               <button
                 type="button"
                 className="btn-ghost border-red-600 text-red-700"
+                disabled={busy}
                 onClick={() => setConfirmDelete(true)}
               >
                 删除
               </button>
             )}
           </div>
-          {result.report && (
+          {shownResult.report && (
             <div className="grid gap-4 border-t border-ink/10 pt-4 text-sm sm:grid-cols-4">
-              <p>顶点 {result.report.vertices.toLocaleString()}</p>
-              <p>面数 {result.report.faces.toLocaleString()}</p>
-              <p>水密：{result.report.watertight ? "是" : "否"}</p>
-              <p>耗时 {(result.report.elapsedMs / 1000).toFixed(1)} 秒</p>
+              <p>顶点 {shownResult.report.vertices.toLocaleString()}</p>
+              <p>面数 {shownResult.report.faces.toLocaleString()}</p>
+              <p>水密：{shownResult.report.watertight ? "是" : "否"}</p>
+              <p>耗时 {(shownResult.report.elapsedMs / 1000).toFixed(1)} 秒</p>
               <p className="sm:col-span-4 text-ink-soft">
                 表面可观测性估计：可见{" "}
-                {Math.round(result.report.observedRatio * 100)}% · 推断{" "}
-                {Math.round(result.report.inferredRatio * 100)}%
+                {Math.round(shownResult.report.observedRatio * 100)}% · 推断{" "}
+                {Math.round(shownResult.report.inferredRatio * 100)}%
               </p>
             </div>
           )}

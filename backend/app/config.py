@@ -18,9 +18,9 @@ HUNYUAN_DIR = os.path.join(BASE_DIR, "cache", "Hunyuan3D-2-main")
 HUNYUAN_MODEL_ROOT = os.path.join(BASE_DIR, "cache", "hy3dgen")
 HUNYUAN_REPO = "tencent/Hunyuan3D-2mini"
 HUNYUAN_SUBFOLDER = "hunyuan3d-dit-v2-mini"
-# 形状推理参数（8GB 显存实测可跑）
-HUNYUAN_STEPS = int(os.environ.get("HUNYUAN_STEPS", "30"))
-HUNYUAN_OCTREE = int(os.environ.get("HUNYUAN_OCTREE", "256"))
+# 精细模式的扩散步数与形状体素分辨率。
+HUNYUAN_STEPS = int(os.environ.get("HUNYUAN_STEPS", "48"))
+HUNYUAN_OCTREE = int(os.environ.get("HUNYUAN_OCTREE", "320"))
 
 # 生成产物目录
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
@@ -38,4 +38,4 @@ WEIGHT_NAME = "model.ckpt"
 DISPLAY_HEIGHT = 30.0
 
 # 重建分辨率（marching cubes 网格密度）
-RESOLUTION = int(os.environ.get('TRIPOSR_RESOLUTION','128'))
+RESOLUTION = int(os.environ.get('TRIPOSR_RESOLUTION','192'))
