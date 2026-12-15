@@ -1,5 +1,6 @@
 """Lightweight photo-guided cleanup for the single-image reconstruction engines."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from math import isfinite
 
 import numpy as np
 import trimesh
@@ -16,6 +17,67 @@ from .upload_body import photo_profile
 UPLOAD_SURFACE_VERSION = 23
 QUICK_SURFACE_VERSION = 14
 UPLOAD_MOUTH_CHART_WIDTH = 112
+
+
+@dataclass(frozen=True)
+class TextureRecipe:
+    strategy: str = 'painted_fine'
+    highlight_suppress: float = .35
+    front_direct_angle_deg: float = 42.
+    sharpen_amount: float = .42
+    lower_shadow_lift: float = .30
+    bottom_plain_cut: float = .03
+    ear_root_blend: float = .55
+    gold_rim_enabled: bool = True
+    cavity_floor_tone: float = .63
+    side_wrap_mode: str = 'angular'
+
+    @classmethod
+    def patched(cls, patch, base=None):
+        values = asdict(base or cls())
+        if not isinstance(patch, dict) or patch.keys() - values.keys():
+            raise ValueError('贴图配方包含不支持的字段')
+        bounds = {'highlight_suppress': (0, 1), 'front_direct_angle_deg': (25, 55),
+                  'sharpen_amount': (0, 1), 'lower_shadow_lift': (0, .8), 'bottom_plain_cut': (.01, .08),
+                  'ear_root_blend': (0, 1), 'cavity_floor_tone': (.3, .85)}
+        options = {'strategy': ('painted_fine', 'monochrome_smooth', 'relief_preserve'),
+                   'side_wrap_mode': ('mirror', 'angular', 'multiview')}
+        for key, value in patch.items():
+            if key in bounds:
+                if type(value) not in (int, float) or not -1e9 <= value <= 1e9 or not isfinite(value):
+                    raise ValueError(f'贴图配方 {key} 需要有效数值')
+                value = float(np.clip(value, *bounds[key]))
+            elif key in options:
+                if value not in options[key]:
+                    raise ValueError(f'贴图配方 {key} 取值无效')
+            elif type(value) is not bool:
+                raise ValueError(f'贴图配方 {key} 需要布尔值')
+            values[key] = value
+        return cls(**values)
+
+
+def default_recipe_from_surface(surface, diagnosis):
+    glaze = surface.glaze if surface is not None else diagnosis.get('glazeEvidence', {})
+    if glaze.get('lowTexture'):
+        relief = glaze.get('overheadOpening')
+        return TextureRecipe(strategy='relief_preserve' if relief else 'monochrome_smooth',
+                             highlight_suppress=.5 if relief else .75, sharpen_amount=.12 if relief else 0.,
+                             lower_shadow_lift=.08, cavity_floor_tone=.42 if relief else .63,
+                             gold_rim_enabled=False)
+    return TextureRecipe()
+
+
+def prepare_recipe_photo(photo, surface, recipe):
+    from .photo_surface import remove_specular_highlights
+
+    rgb = np.asarray(photo.convert('RGB'))
+    mask = np.asarray(Image.fromarray(surface.mask).resize(photo.size, Image.Resampling.NEAREST))
+    cleaned = remove_specular_highlights(rgb, mask, painted=recipe.strategy != 'monochrome_smooth')
+    restored = rgb + recipe.highlight_suppress * (cleaned.astype(np.float32) - rgb)
+    if recipe.strategy == 'monochrome_smooth':
+        low = gaussian_filter(restored, (1.25, 1.25, 0))
+        restored += .30 * np.clip(low - restored, -12, 12)
+    return Image.fromarray(np.uint8(np.clip(np.rint(restored), 0, 255)))
 
 
 def smooth_quick_mesh(mesh, *, passes=8):
@@ -297,7 +359,8 @@ def upload_texture_features(surface, handle_band):
     return sparse_ear_glaze, dense_sides
 
 
-def upload_exterior_atlas(surface, *, quick=False, handle_band=None, detail_photo=None):
+def upload_exterior_atlas(surface, *, quick=False, handle_band=None, detail_photo=None, texture_height=1536,
+                          repeat_sides=True):
     side_bounds = None
     if handle_band is not None:
         w = surface.mask.shape[1]
@@ -306,13 +369,13 @@ def upload_exterior_atlas(surface, *, quick=False, handle_band=None, detail_phot
     if detail_photo is None:
         detail_photo = surface.atlas
     _, dense_sides = upload_texture_features(surface, handle_band)
-    width = 960 if quick else int(np.clip(np.ceil(np.pi * detail_photo.width / 64) * 64, 1536, 3072))
+    width = 960 if quick else int(np.clip(np.ceil(np.pi * detail_photo.width / 64) * 64, texture_height, 3072))
     return angular_photo_atlas(
-        surface, size=960 if quick else 1536, side_slope=.009 if quick else .0105,
+        surface, size=960 if quick else texture_height, side_slope=.009 if quick else .0105,
         side_bounds=side_bounds, side_limit=.86 if quick or handle_band is not None else .96,
         detail_photo=detail_photo, angular_width=width,
         broad_sides=not quick and not dense_sides and not surface.glaze['lowTexture'],
-        dense_sides=not quick and dense_sides,
+        dense_sides=not quick and dense_sides, repeat_sides=repeat_sides,
     )
 
 
@@ -339,6 +402,22 @@ def _exterior_angles(mesh, surface):
     weight = np.clip((np.radians(69) - abs(deviation)) / np.radians(27), 0, 1)
     angle += np.where(depth >= 0, 1, -1) * (planar - deviation) * weight**2 * (3 - 2 * weight)
     return np.mod(angle / (2 * np.pi), 1)
+
+
+def _unseen_glaze(atlas):
+    """Use broad glaze bands where a front photograph provides no motif evidence."""
+    pixels = np.asarray(atlas)
+    angles = np.linspace(0., 360., atlas.width)
+    angle = np.minimum(angles, 360. - angles)
+    # Ignore isolated painted emblems. Smooth the colour estimate vertically
+    # so contours of a prominent front motif cannot repeat on the rear.
+    front = pixels[:, angle <= 45, :]
+    glaze = np.median(front[:, ::max(1, front.shape[1] // 160)], axis=1)
+    glaze = gaussian_filter(glaze, (max(1., atlas.height * .012), 0))
+    fade = np.clip((angle - 47.) / 31., 0., 1.).astype(np.float32)
+    fade = (fade * fade * (3 - 2 * fade))[None, :, None]
+    blended = pixels * (1 - fade) + glaze.astype(np.float32)[:, None] * fade
+    return Image.fromarray(np.uint8(np.rint(blended)))
 
 
 def _lift_painted_glaze(image, *, lower_shadow=0.):
@@ -382,7 +461,7 @@ def _gold_rim(surface, mouth):
     return tuple(np.percentile(colors[warm], 65, axis=0).astype(int))
 
 
-def _painted_front_chart(image, surface):
+def _painted_front_chart(image, surface, amount=.42):
     """Keep small photographed lines legible without bringing back edge pixels."""
     rgb = np.asarray(image, dtype=np.float32)
     luma = rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)
@@ -394,11 +473,11 @@ def _painted_front_chart(image, surface):
     # The bounded adjustment amplifies detail measured in this source image.
     # Leave clipped highlights and deep shadows essentially alone.
     headroom = np.clip((luma - 23.) / 36., 0, 1) * np.clip((252. - luma) / 47., 0, 1)
-    adjustment = np.clip(.42 * band, -7.5, 7.5) * np.asarray(confidence) * headroom
+    adjustment = np.clip(amount * band, -7.5, 7.5) * np.asarray(confidence) * headroom
     return Image.fromarray(np.rint(np.clip(rgb + adjustment[:, :, None], 0, 255)).astype(np.uint8))
 
 
-def _soften_ear_roots(image, surface, band):
+def _soften_ear_roots(image, surface, band, amount=.85):
     """Treat dark neutral shading near the joins as baked lighting."""
     rgb = np.asarray(image, dtype=np.float32)
     h, w = surface.mask.shape
@@ -415,7 +494,7 @@ def _soften_ear_roots(image, surface, band):
     shadow = np.clip((reference.mean(axis=1)[:, None] - light - 13) / 44, 0, 1)
     warm = np.clip((rgb[:, :, 0] - rgb[:, :, 1] - 4) / 19, 0, 1)
     feather = np.clip(1 - distance / (w * .095), 0, 1) * strength[:, None]
-    blend = .85 * feather * shadow * (1 - warm)
+    blend = amount * feather * shadow * (1 - warm)
     return Image.fromarray(np.uint8(np.clip(np.rint(rgb + (reference[:, None] - rgb) * blend[:, :, None]), 0, 255)))
 
 
@@ -495,10 +574,91 @@ def _blend_ear_projection(mesh, surface, band, photo):
     return painted
 
 
-def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, detail_photo=None):
+def apply_repaired_part_texture(mesh, surface, repaired_parts, *, projected_views=()):
+    """Give each repaired attachment a dedicated, photo-registered UV chart."""
+    if not repaired_parts:
+        return mesh
+    from .part_repair import part_mask
+
+    masks = part_mask(mesh, [zone for zone, _ in repaired_parts])
+    material = mesh.visual.material.copy()
+    body = material.baseColorTexture.convert('RGB')
+    columns = body.width
+    charts = []
+    h, w = surface.mask.shape
+    for (zone, photo), selected in zip(repaired_parts, masks):
+        angle = 'left' if zone['side'] < 0 else 'right'
+        if zone.get('shapeSource') and angle in projected_views:
+            # Leave the side/back samples from the visibility-weighted bake.
+            selected &= mesh.face_normals[:, 2] > .48
+        if not selected.any():
+            continue
+        left, top, right, bottom = zone['bbox']
+        source = photo.copy()
+        source.thumbnail((min(1024, body.height), min(1024, body.height)), Image.Resampling.LANCZOS)
+        clearance = distance_transform_edt(np.asarray(source.getchannel('A')) > 128)
+        clean = surface.atlas.crop((round(left * w), round(top * h), round(right * w), round(bottom * h)))
+        clean = clean.resize(source.size, Image.Resampling.LANCZOS)
+        feather = Image.fromarray(np.uint8(np.clip(clearance / 4., 0., 1.) * 255))
+        chart = Image.composite(source.convert('RGB'), clean, feather)
+        charts.append((columns, chart, selected, (left, top, right, bottom)))
+        columns += chart.width + 4
+    if not charts:
+        return mesh
+    atlas = Image.new('RGB', (columns, body.height), '#e3ded3')
+    atlas.paste(body)
+    vertices, uv = [mesh.vertices], [mesh.visual.uv * [body.width / columns, 1.]]
+    normals = [mesh.vertex_normals]
+    indices = mesh.faces.copy()
+    next_vertex = len(mesh.vertices)
+    for column, chart, selected, (left, top, right, bottom) in charts:
+        atlas.paste(chart, (column + 2, 0))
+        atlas.paste(chart.crop((0, 0, 1, chart.height)).resize((2, chart.height)), (column, 0))
+        atlas.paste(chart.crop((chart.width - 1, 0, chart.width, chart.height)).resize((2, chart.height)),
+                    (column + 2 + chart.width, 0))
+        face_vertices = mesh.faces[selected].ravel()
+        corners = mesh.vertices[face_vertices]
+        x = (corners[:, 0] / surface.width + .5 - left) / (right - left)
+        y = (1 - corners[:, 1] / DISPLAY_HEIGHT - top) / (bottom - top)
+        px = column + 2.5 + np.clip(x, 0., 1.) * (chart.width - 1)
+        py = .5 + np.clip(y, 0., 1.) * (chart.height - 1)
+        uv.append(np.column_stack((px / atlas.width, 1 - py / atlas.height)))
+        vertices.append(corners)
+        normals.append(mesh.vertex_normals[face_vertices])
+        indices[selected] = np.arange(next_vertex, next_vertex + len(corners)).reshape(-1, 3)
+        next_vertex += len(corners)
+    result = trimesh.Trimesh(vertices=np.vstack(vertices), faces=indices, vertex_normals=np.vstack(normals), process=False)
+    result.visual = trimesh.visual.texture.TextureVisuals(uv=np.vstack(uv), material=material)
+    result.remove_unreferenced_vertices()
+    material.baseColorTexture = atlas
+    packed = material.metallicRoughnessTexture
+    if packed is not None:
+        extended = Image.new('RGB', (round(packed.width * columns / body.width), packed.height), (255, 112, 0))
+        extended.paste(packed)
+        material.metallicRoughnessTexture = extended
+    return result
+
+
+def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, detail_photo=None, recipe=None,
+                   texture_height=1536):
     """Wrap external motifs and keep separate, subdued glaze inside the lip."""
+    configured = recipe is not None
+    recipe = recipe or default_recipe_from_surface(surface, {})
+    if configured:
+        detail_photo = prepare_recipe_photo(detail_photo or surface.atlas, surface, recipe)
     if exterior is None:
-        exterior = upload_exterior_atlas(surface, handle_band=handle_band, detail_photo=detail_photo)
+        if recipe.side_wrap_mode == 'mirror':
+            from .photo_surface import photo_surface
+
+            photo = (detail_photo or surface.atlas).resize(surface.atlas.size, Image.Resampling.LANCZOS)
+            _, exterior, _ = photo_surface(photo, surface.mask, size=texture_height)
+        else:
+            exterior = upload_exterior_atlas(
+                surface, handle_band=handle_band, detail_photo=detail_photo, texture_height=texture_height,
+                repeat_sides=not configured,
+            )
+            if configured:
+                exterior = _unseen_glaze(exterior)
     width, height = exterior.size
     chart_width = UPLOAD_MOUTH_CHART_WIDTH
     angle = _exterior_angles(mesh, surface)
@@ -507,12 +667,12 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
     gutter = int(np.ceil(overrun * (width - 1))) + 8
     chart_start = width + gutter
     handle_start = chart_start + chart_width
-    painted_front = detail_photo is not None and not surface.glaze['lowTexture']
+    painted_front = detail_photo is not None and recipe.strategy == 'painted_fine'
     pale_opening = surface.glaze['lowTexture'] and surface.glaze['overheadOpening'] and handle_band is None
-    relief_front = detail_photo is not None and pale_opening
+    relief_front = detail_photo is not None and (pale_opening or recipe.strategy == 'relief_preserve')
     sparse_ear_glaze, _ = upload_texture_features(surface, handle_band)
     handle_width = width // 2 if handle_band is not None or painted_front or relief_front else 0
-    rim_color = _gold_rim(surface, mouth)
+    rim_color = _gold_rim(surface, mouth) if recipe.gold_rim_enabled else None
     rim_start = handle_start + handle_width
     rim_width = 64 if rim_color is not None else 0
     atlas_width = rim_start + rim_width
@@ -520,7 +680,7 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
     foreground = body[surface.mask]
     chroma = np.ptp(foreground, axis=1)
     pale_glaze = (foreground.min(axis=1) > 148) & (chroma < 45)
-    brighten = not surface.glaze['lowTexture'] and pale_glaze.mean() >= .12
+    brighten = recipe.strategy == 'painted_fine' and pale_glaze.mean() >= .12
     lower_shadow = 0.
     if brighten:
         rows = np.arange(len(body))[:, None] / (len(body) - 1)
@@ -530,6 +690,8 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
         middle = light[usable & (rows > .45) & (rows < .78)]
         if foot.size >= 80 and middle.size >= 80:
             lower_shadow = np.clip(1.24 * (np.percentile(middle, 80) - np.percentile(foot, 80)), 0., 50.)
+        if configured:
+            lower_shadow *= recipe.lower_shadow_lift / .30
         exterior = _lift_painted_glaze(exterior, lower_shadow=lower_shadow)
     photo_height, photo_width = body.shape[:2]
     photo_y = max(2, photo_height // 53)
@@ -552,7 +714,7 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
                          & (across_rim >= .875) & (across_rim <= 1.12))
             cap &= ~rim_faces
         throat = max(1, DISPLAY_HEIGHT - mouth.floor)
-        floor_tone = .42 if pale_opening else .63
+        floor_tone = recipe.cavity_floor_tone
         ramp = (floor_tone + (1 - floor_tone) * np.exp(-np.linspace(0, 1, height) * 3.3))[:, None, None]
         depth = depth / throat
     else:
@@ -571,7 +733,7 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
 
     # Use the same undecorated material on the unseen base so the front
     # ornament does not converge into spokes across the bottom.
-    bottom = (face_y < DISPLAY_HEIGHT * .026) & (normals[:, 1] < -.66)
+    bottom = (face_y < DISPLAY_HEIGHT * recipe.bottom_plain_cut) & (normals[:, 1] < -.66)
     foot = mesh.vertices[(y < DISPLAY_HEIGHT * .035)][:, [0, 2]]
     if len(foot) >= 8:
         lo, hi = np.percentile(foot, [2, 98], axis=0)
@@ -611,9 +773,9 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
         if brighten:
             attachment = _lift_painted_glaze(attachment, lower_shadow=lower_shadow)
         if painted_front:
-            attachment = _painted_front_chart(attachment, surface)
+            attachment = _painted_front_chart(attachment, surface, recipe.sharpen_amount)
         if sparse_ear_glaze:
-            attachment = _soften_ear_roots(attachment, surface, handle_band)
+            attachment = _soften_ear_roots(attachment, surface, handle_band, recipe.ear_root_blend if configured else .85)
         atlas.paste(attachment.resize((handle_width, height), Image.Resampling.LANCZOS), (handle_start, 0))
     gold = np.clip((np.linspace(0, 1, rim_width) - .58) / .08, 0, 1)
     if rim_color is not None:
@@ -649,7 +811,7 @@ def upload_texture(mesh, surface, mouth, exterior=None, *, handle_band=None, det
             # Within this angle the wrapped projection agrees with photo x/y.
             # Map straight to the registered image, avoiding its angular resample.
             heading = np.cos(2 * np.pi * angle)[mesh.faces].mean(axis=1)
-            front = (heading >= np.cos(np.radians(41))) & photographed
+            front = (heading >= np.cos(np.radians(recipe.front_direct_angle_deg))) & photographed
             if relief_front:
                 front &= face_y < DISPLAY_HEIGHT * .79
         if handle_band is not None:

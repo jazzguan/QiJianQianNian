@@ -21,12 +21,6 @@ const features = [
   },
   {
     no: "03",
-    title: "形态对比",
-    desc: "把两件瓷器放在一起比较",
-    to: "/comparison",
-  },
-  {
-    no: "04",
     title: "AI讲解",
     desc: "点击器物，听懂它的故事",
     to: "/ai-explain",

@@ -109,9 +109,6 @@ export default function Artifact() {
           <Link to={"/ai-explain?artifact=" + item.id} className="btn-gold">
             AI讲解
           </Link>
-          <Link to={"/comparison?left=" + item.id} className="btn-ghost">
-            形态对比
-          </Link>
           <Link to={"/learning?artifact=" + item.id} className="btn-ghost">
             相关学习任务
           </Link>

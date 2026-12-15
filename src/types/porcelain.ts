@@ -192,14 +192,17 @@ export interface PersonalizedMatch {
 }
 
 export type TaskStatus =
-  'idle' | 'processing' | 'success' | 'error' | 'cancelled'
+  'idle' | 'processing' | 'awaiting_review' | 'success' | 'error' | 'cancelled'
 
-export type AgentEngine = 'auto' | 'hunyuan_cloud' | 'tripo_cloud' | 'hunyuan'
+export type AgentEngine = 'auto' | 'hunyuan_cloud' | 'tripo_cloud' | 'hunyuan' | 'hunyuan_mv_turbo'
+export type ReconstructionOutputQuality = 'standard' | 'high'
 export type RefineMode = 'auto' | 'fast' | 'deep'
 export type CaptureRisk = 'top' | 'bottom' | 'left' | 'right' | 'glare' | 'reflection' | 'tilt' | 'dim' | 'clutter' | 'side-shadow' | 'plain-glaze'
 export interface CaptureEvidence {
   risks: CaptureRisk[]
   sideImage?: File
+  rightImage?: File
+  additionalViews?: Partial<Record<'left' | 'back' | 'top', File>>
   depthHint?: number
   depthOverride?: number
 }
@@ -223,6 +226,7 @@ export interface AgentDiagnosis {
   glazeEvidence?: { lowTexture: boolean; sideShadow: boolean; overheadOpening: boolean }
   sideEvidence?: {
     originalUrl: string
+    angle?: 'right' | 'left'
     purifiedUrl?: string
     source: 'photo-pair' | 'manual' | 'unverified'
     hint?: number | null
@@ -252,7 +256,7 @@ export interface AgentTraceEntry {
 export interface AgentVersion {
   id: string
   parentId: string | null
-  source: 'baseline' | 'initial' | 'imported' | 'texture' | 'side-calibrated' | 'auto' | 'fast' | 'deep'
+  source: 'baseline' | 'initial' | 'imported' | 'texture' | 'side-calibrated' | 'auto' | 'fast' | 'deep' | 'directed' | 'skin-initial'
   instruction: string | null
   reviewNote?: string
   sideCalibration?: { before: number; target: number; after: number }
@@ -288,14 +292,113 @@ export interface AgentVersion {
   }
 }
 
+export type ReferenceAngle = 'right' | 'back' | 'left' | 'top'
+
+export interface ReconstructionRecipe {
+  vesselType: string
+  category: string
+  surfaceClass: 'painted_fine' | 'monochrome_smooth' | 'relief_preserve'
+  attachmentType: string
+  condition?: 'intact' | 'damaged' | 'unknown'
+  preservationNotes?: string
+  generateAngles?: ReferenceAngle[]
+  mouthExpected: 'open' | 'covered' | 'unknown'
+  hasGoldRim: boolean
+  hasReflection: boolean
+  bottomCut: number | null
+  flatProfile: boolean
+  depthRatio: number | null
+  preferredEngine: AgentEngine
+  useAiMultiview: boolean
+  singlePhotoCheck?: {
+    angle: ReferenceAngle | null
+    used: boolean
+    reason: string
+    originalIoU?: number
+    candidateIoU?: number
+  }
+  watchRegions?: string[]
+  textureRecipe: {
+    strategy: ReconstructionRecipe['surfaceClass']
+    highlight_suppress: number
+    front_direct_angle_deg: number
+    sharpen_amount: number
+    lower_shadow_lift: number
+    bottom_plain_cut: number
+    ear_root_blend: number
+    gold_rim_enabled: boolean
+    cavity_floor_tone: number
+    side_wrap_mode: 'mirror' | 'angular' | 'multiview'
+  }
+  reasoning: string
+}
+
+export interface ReferenceViewMeta {
+  source: 'real_photo' | 'ai_inferred'
+  role?: 'shape_texture' | 'shape_only' | 'reference_only' | 'exclude'
+  consistent?: boolean
+  score: number | null
+  attempts: number
+  provider: string | null
+  warning: string | null
+  originalUrl?: string
+}
+
+export interface ToolTraceEntry {
+  tool: string
+  stage?: 'bone' | 'skin' | 'refine'
+  step?: number
+  args?: Record<string, unknown>
+  status: 'accepted' | 'rolled_back' | 'rejected' | 'observed'
+  outcome?: 'accepted' | 'rolled_back' | 'rejected'
+  reason?: string
+  detail?: string | null
+  version?: string
+  imageUrl?: string
+  observation?: string | null
+  rootCause?: string | null
+  closeupUrl?: string | null
+  tripletUrl?: string
+  cropGuidance?: Record<string, { selection?: {
+    selected: string
+    imageUrl?: string
+    source: 'vision' | 'geometry' | 'single'
+    reason: string
+    candidates: { id: string, silhouette: number, aperture: number | null }[]
+    rejected: { id: string, reason: string }[]
+  } }>
+  ringFit?: Array<{ side: 'left' | 'right', widthRatio?: number, photoWidthRatio?: number }>
+  inspectCount?: number
+  editCount?: number
+  checklist?: Record<string, 'pass' | 'minor' | 'fail'>
+  stagePassed?: boolean
+  operationId?: string
+  at: number
+}
+
+export interface ReconstructionHealth {
+  capabilities: Record<'visionDirector' | 'imageGeneration' | Exclude<AgentEngine, 'auto'>, boolean>
+  vlmProvider?: string | null
+  vlmModel?: string | null
+  imageProvider?: string | null
+  imageModel?: string | null
+  hunyuanModel?: { status: 'idle' | 'loading' | 'ready' | 'error'; stage: string }
+}
+
 export interface AgentTaskDetails {
+  outputQuality?: ReconstructionOutputQuality
   mode?: 'agentic' | 'cloud-direct' | 'multiview'
   resolvedEngine?: string
   agentTrace?: AgentTraceEntry[]
   diagnosis?: AgentDiagnosis
   originalImageUrl?: string
   purifiedImageUrl?: string
-  multiviewUrls?: Partial<Record<'right' | 'back' | 'left', string>>
+  multiviewUrls?: Partial<Record<ReferenceAngle, string>>
+  shapeInputAngles?: Array<'front' | Exclude<ReferenceAngle, 'top'>>
+  recipe?: ReconstructionRecipe
+  viewMeta?: Partial<Record<ReferenceAngle | 'front', ReferenceViewMeta>>
+  toolTrace?: ToolTraceEntry[]
+  viewOperation?: { angle: ReferenceAngle; status: 'processing' | 'success' | 'error'; error?: string }
   versions?: AgentVersion[]
   currentVersion?: string
   importStats?: {
@@ -357,6 +460,7 @@ export interface Source {
 export interface ReconstructionReport {
   vertices: number
   faces: number
+  textureDimensions?: [number, number][]
   watertight: boolean
   bbox: [number, number, number]
   observedRatio: number

@@ -66,8 +66,10 @@ class ProfileGeometryTest(unittest.TestCase):
         from pathlib import Path
         if not (Path(__file__).resolve().parents[1] / 'dist' / 'index.html').exists():
             self.skipTest('Run npm run build to verify the production frontend.')
-        for route in ('/shape-reconstruction', '/shape-space', '/shape-evolution', '/shape-learning', '/shape-lab', '/shape-study'):
+        for route in ('/reconstruction', '/shape-reconstruction', '/shape-space', '/shape-learning', '/shape-study'):
             self.assertEqual(self.client.get(route).status_code, 200, route)
+        for route in ('/shape-evolution', '/shape-lab', '/comparison', '/quality', '/engine-compare'):
+            self.assertEqual(self.client.get(route).status_code, 404, route)
 
     def test_shape_explanation_keeps_only_numbered_claims_and_museum_evidence(self):
         items = self.client.get('/api/profiles/catalog').json()['items']

@@ -77,7 +77,7 @@ def reserve_reconstruction(task_id, data, owner):
         db.execute('BEGIN IMMEDIATE')
         active = db.execute(
             "SELECT 1 FROM reconstructions WHERE owner_id=? AND "
-            "(json_extract(data, '$.status')='processing' OR json_extract(data, '$.refinement.status')='processing')",
+            "(json_extract(data, '$.status') IN ('processing', 'awaiting_review') OR json_extract(data, '$.refinement.status')='processing')",
             (owner,),
         ).fetchone()
         if active:

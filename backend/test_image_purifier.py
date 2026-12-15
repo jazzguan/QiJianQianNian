@@ -93,16 +93,17 @@ class ImagePurifierTest(unittest.TestCase):
         self.assertIsNone(cut)
         self.assertTrue(notes)
 
-    @patch.dict(os.environ, {'QJQN_GEMINI_IMAGE_MODEL': 'fixture', 'GEMINI_API_KEY': 'fixture', 'TOKENHUB_API_KEY': ''})
+    @patch.dict(os.environ, {'QJQN_OFFLINE_DEMO': '0', 'QJQN_IMAGE_PROVIDER': 'gemini',
+                                 'QJQN_GEMINI_IMAGE_MODEL': 'fixture', 'GEMINI_API_KEY': 'fixture'})
     def test_gemini_retries_only_on_explicit_modality_rejection(self):
         payload = base64.b64encode(encode_image(Image.new('RGB', (20, 20)))).decode()
         valid = {'candidates': [{'content': {'parts': [{'text': 'fixture'}, {'inlineData': {'data': payload}}]}}]}
         with patch('app.image_purifier.post_json', side_effect=[ProviderHTTPError(400, 'unsupported responseModalities'), valid]) as post:
-            image, _ = _edit('fixture')
+            image, _ = _edit('fixture', base64.b64decode(payload))
         self.assertEqual(image.size, (20, 20))
         self.assertEqual([call.args[1]['generationConfig']['responseModalities'] for call in post.call_args_list],
                          [['TEXT', 'IMAGE'], ['IMAGE']])
         with patch('app.image_purifier.post_json', side_effect=ProviderHTTPError(429, 'quota')) as post:
             with self.assertRaises(ProviderHTTPError):
-                _edit('fixture')
+                _edit('fixture', base64.b64decode(payload))
         post.assert_called_once()

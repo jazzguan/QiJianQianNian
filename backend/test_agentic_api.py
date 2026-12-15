@@ -6,8 +6,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from threading import Event
 from unittest.mock import patch
+from uuid import uuid4
 
 import trimesh
 import httpx
@@ -17,7 +17,6 @@ from PIL import Image
 
 from app import config, storage
 from app.main import app
-from app.interactive_refine import refine_scene
 from app.image_purifier import encode_image
 from app.providers import ProviderError
 from app import hunyuan_cloud_engine, tripo_cloud_engine
@@ -28,7 +27,95 @@ from app.vision_diagnose import diagnose
 SAMPLE = Path(__file__).parent / 'data' / 'images' / 'cma-111799.jpg'
 
 
+def pbr_fixture():
+    mesh = trimesh.creation.box()
+    mesh.visual = trimesh.visual.TextureVisuals(
+        uv=np.tile([.5, .5], (len(mesh.vertices), 1)),
+        material=trimesh.visual.material.PBRMaterial(
+            baseColorTexture=Image.new('RGB', (8, 8), (67, 104, 179)),
+            metallicRoughnessTexture=Image.new('RGB', (8, 8), (255, 112, 0)),
+            normalTexture=Image.new('RGB', (8, 8), (128, 128, 255)),
+        ),
+    )
+    return trimesh.Scene(mesh).export(file_type='glb')
+
+
 class AgenticApiTest(unittest.TestCase):
+    def test_auto_single_photo_exhausts_one_angle_then_finishes_on_the_real_photo(self):
+        from app.image_gen import GeneratedImage
+        from app.providers import AgentStepResult
+        from app.vision_agent import CHECKLISTS
+        from test_mouth_cavity import bottle
+
+        photo = encode_image(Image.new('RGB', (120, 140), '#315cc0'))
+        y, x = np.indices((140, 120))
+        mask = ((x - 60) / 35) ** 2 + ((y - 75) / 53) ** 2 < 1
+        scene = trimesh.Scene(bottle())
+
+        def director(messages, tools):
+            if not tools:
+                return AgentStepResult('', [], dict(vesselType='罐', condition='intact', attachmentType='none',
+                                                    generateAngles=['left', 'back'], mouthExpected='covered'))
+            self.assertTrue({'regenerate_view', 'rerun_3d_generation'}.isdisjoint(t['name'] for t in tools))
+            stage = 'bone' if '当前阶段 bone' in messages[0]['content'] else 'skin'
+            return AgentStepResult('', [], dict(summary='实拍复核', checklist=dict.fromkeys(CHECKLISTS[stage], 'pass')))
+
+        with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as directory, \
+             patch.object(storage, 'DB_PATH', str(Path(directory) / 'test.sqlite3')), \
+             patch.object(config, 'OUTPUT_DIR', directory), \
+             patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'QJQN_OFFLINE_DEMO': '0',
+                                     'GEMINI_API_KEY': 'mock', 'QJQN_IMAGE_PROVIDER': 'gemini',
+                                     'QJQN_VISION_PROVIDER': 'gemini', 'QJQN_AGENT_MAX_STEPS': '4'}), \
+             patch('app.reconstruction_engine._available', side_effect=lambda n: n in ('hunyuan', 'hunyuan_mv_turbo')), \
+             patch('app.image_purifier._segment', return_value=(mask, 'fixture', [])), \
+             patch('app.image_purifier.generate_view', return_value=GeneratedImage(photo, None, 'gemini', 'mock')) as gen, \
+             patch('app.vision_agent.vision_agent_step', side_effect=director), \
+             patch('app.vision_agent.validate_generated_view', return_value=dict(
+                 consistent=False, score=55., defects=['复制了正面'], retryGuidance='修正视角')) as validate, \
+             patch('app.agent_pipeline.reconstruct', return_value=(scene.to_geometry(), 'hunyuan')), \
+             patch('app.agent_pipeline.reconstruct_turbo') as turbo, \
+             patch('app.render_critic.vision_completion', return_value={'score': 85, 'defects': []}), \
+             TestClient(app) as client:
+            client.post('/api/auth/register', json={'username': 'single-test', 'password': 'single-test-pass'}).raise_for_status()
+            response = client.post('/api/reconstruct/agentic', files={'file': ('front.jpg', photo, 'image/jpeg')},
+                                   data={'engine': 'auto', 'aiMultiview': 'true'})
+            self.assertEqual(response.status_code, 202, response.text)
+            data = self.await_task(client, response.json()['taskId'], lambda d: d['status'] != 'processing')
+            self.assertEqual(data['status'], 'success', data.get('error'))
+            self.assertEqual(data['shapeInputAngles'], ['front'])
+            self.assertFalse(data['recipe']['singlePhotoCheck']['used'])
+            self.assertEqual(data['viewMeta']['left']['role'], 'exclude')
+            self.assertEqual([c.args[2] for c in validate.call_args_list], ['left', 'left'])
+            self.assertEqual(gen.call_count, 2)
+            self.assertIn('修正视角', gen.call_args.args[0])
+            turbo.assert_not_called()
+
+    def test_file_ticket_accepts_compact_task_id_for_owner(self):
+        with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as folder, \
+             patch.object(storage, 'DB_PATH', str(Path(folder) / 'test.sqlite3')), \
+             patch.object(config, 'OUTPUT_DIR', folder), \
+             patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'QJQN_OFFLINE_DEMO': '1'}), \
+             TestClient(app) as client:
+            user = client.post('/api/auth/register', json={
+                'username': 'ticket-owner', 'password': 'ticket-owner-pass',
+            }).raise_for_status().json()
+            task_id = uuid4().hex
+            storage.save_reconstruction(task_id, {'status': 'success', 'mode': 'agentic'}, user['id'])
+            model_folder = Path(folder, f'{task_id}.agent')
+            model_folder.mkdir()
+            glb = pbr_fixture()
+            (model_folder / 'v3.glb').write_bytes(glb)
+
+            path = f'/files/{task_id}/v3.glb'
+            ticket = client.get('/api/files/access', params={'path': path}).raise_for_status().json()['url']
+            client.cookies.clear()
+            self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(client.get(ticket).raise_for_status().content, glb)
+            client.post('/api/auth/register', json={
+                'username': 'ticket-stranger', 'password': 'ticket-stranger-pass',
+            }).raise_for_status()
+            self.assertEqual(client.get('/api/files/access', params={'path': path}).status_code, 404)
+
     def test_local_pipeline_preserves_sealed_and_repaired_versions_with_top_views(self):
         from test_mouth_cavity import bottle
 
@@ -49,6 +136,7 @@ class AgenticApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 202, response.text)
             result = self.await_task(client, response.json()['taskId'], lambda row: row['status'] != 'processing')
             self.assertEqual(result['status'], 'success', result.get('error'))
+            self.assertFalse(storage.reconstruction(response.json()['taskId'])['aiMultiview'])
             original, repaired = result['versions']
             self.assertEqual(original['assessment']['measurements']['mouthState'], 'sealed')
             self.assertEqual(repaired['assessment']['measurements']['mouthState'], 'open')
@@ -69,6 +157,7 @@ class AgenticApiTest(unittest.TestCase):
         front = encode_image(Image.new('RGB', (200, 240), '#315cc0'))
         flat = encode_image(Image.new('RGB', (200, 240), '#e53030'))
         round_side = encode_image(Image.new('RGB', (200, 240), '#314faa'))
+        top = encode_image(Image.new('RGB', (200, 240), '#70ba33'))
 
         def foreground(image):
             y, x = np.indices((image.height, image.width))
@@ -86,9 +175,14 @@ class AgenticApiTest(unittest.TestCase):
              patch('app.agent_pipeline._generate', side_effect=lambda *args, **kwargs: scene.copy()) as generate, TestClient(app) as client:
             client.post('/api/auth/register', json={'username': 'pair-test', 'password': 'pair-test-pass'}).raise_for_status()
             for photo, was_flat in [(flat, True), (round_side, False)]:
-                response = client.post('/api/reconstruct/agentic', files={
-                    'file': ('front.jpg', front, 'image/jpeg'), 'side_image': ('side.jpg', photo, 'image/jpeg'),
-                }, data={'engine': 'hunyuan', 'maxRefineRounds': '0', 'depth_width_ratio_hint': '.69', 'capture_risks': 'glare,reflection'})
+                files = {'file': ('front.jpg', front, 'image/jpeg'),
+                         'side_image': ('side.jpg', round_side, 'image/jpeg'),
+                         'top_image': ('top.jpg', top, 'image/jpeg')}
+                if was_flat:
+                    files['right_image'] = ('right.jpg', photo, 'image/jpeg')
+                response = client.post('/api/reconstruct/agentic', files=files,
+                                       data={'engine': 'hunyuan', 'aiMultiview': 'false', 'maxRefineRounds': '0',
+                                             'depth_width_ratio_hint': '.69', 'capture_risks': 'glare,reflection'})
                 self.assertEqual(response.status_code, 202, response.text)
                 task = response.json()['taskId']
                 data = self.await_task(client, task, lambda row: row['status'] != 'processing')
@@ -98,6 +192,9 @@ class AgenticApiTest(unittest.TestCase):
                 self.assertEqual(len(data['diagnosis']['captureRisks']), 2)
                 self.assertAlmostEqual(pair['ratio'], .40 if was_flat else 1, delta=.025)
                 self.assertEqual(pair['hint'], .69)
+                self.assertEqual(data['viewMeta']['right']['source'], 'real_photo')
+                self.assertEqual(data['viewMeta']['top']['source'], 'real_photo')
+                self.assertEqual(client.get(data['multiviewUrls']['top']).status_code, 200)
                 self.assertEqual(client.get(pair['originalUrl']).status_code, 200)
                 self.assertEqual(client.get(pair['purifiedUrl']).status_code, 200)
                 self.assertEqual(data['currentVersion'], 'v2' if was_flat else 'v1')
@@ -139,7 +236,7 @@ class AgenticApiTest(unittest.TestCase):
         self.assertEqual(assessment['visualScore'], 0)
         self.assertTrue(assessment['critical'])
 
-    def test_external_glb_v1_and_local_fast_visual_opt_in(self):
+    def test_external_glb_v1_retains_material_and_photo_assets(self):
         mesh = trimesh.creation.revolve([[0, 0], [4, 0], [7, 8], [6, 18], [3, 24], [3, 30], [0, 30]],
                                        transform=trimesh.transformations.rotation_matrix(-math.pi / 2, [1, 0, 0]))
         mesh.visual = trimesh.visual.TextureVisuals(
@@ -165,19 +262,6 @@ class AgenticApiTest(unittest.TestCase):
             self.assertEqual(first['source'], 'imported')
             for key in ('modelUrl', 'renderUrl', 'heatmapUrl'):
                 self.assertEqual(client.get(first[key]).status_code, 200)
-            self.assertEqual(client.post(f'/api/models/{task_id}/refine', json={
-                'instruction': '只把肚子压扁到原厚度的85%', 'mode': 'fast', 'visualReview': True,
-            }).status_code, 202)
-            explicit = self.await_task(client, task_id, lambda status: status['refinement']['status'] != 'processing')
-            self.assertEqual(explicit['refinement']['status'], 'success', explicit)
-            self.assertEqual(explicit['versions'][-1]['assessment']['basis'], 'geometry-vision')
-            self.assertEqual(client.post(f'/api/models/{task_id}/refine', json={
-                'instruction': '只压扁腹部，保留瓶颈', 'mode': 'fast', 'baseVersion': 'v2',
-            }).status_code, 202)
-            default = self.await_task(client, task_id, lambda status: status['refinement']['status'] != 'processing')
-            self.assertEqual(default['refinement']['status'], 'success', default)
-            self.assertEqual(default['versions'][-1]['assessment']['basis'], 'geometry')
-            self.assertIn('跳过本机视觉复评', default['versions'][-1]['assessment']['note'])
             def foreground(image):
                 y, x = np.indices((image.height, image.width))
                 return ((x / image.width - .5) / .3) ** 2 + ((y / image.height - .5) / .43) ** 2 < 1, 'fixture', []
@@ -191,7 +275,7 @@ class AgenticApiTest(unittest.TestCase):
             self.assertEqual(paired['status'], 'success', paired)
             self.assertEqual(client.get(paired['originalImageUrl']).status_code, 200)
             self.assertEqual(client.get(paired['purifiedImageUrl']).status_code, 200)
-            vision.assert_called_once()
+            vision.assert_not_called()
 
     def test_tokenhub_image_extractor_accepts_stream_and_json(self):
         url = 'https://reference-123456.cos.ap-guangzhou.myqcloud.com/side.jpg'
@@ -216,7 +300,7 @@ class AgenticApiTest(unittest.TestCase):
             time.sleep(.25)
         self.fail(f'Task did not finish: {data}')
 
-    def test_offline_reconstruction_refinement_history_and_downstream(self):
+    def test_offline_reconstruction_history_and_downstream(self):
         image = SAMPLE
         with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as folder, \
              patch.object(storage, 'DB_PATH', str(Path(folder) / 'test.sqlite3')), \
@@ -255,138 +339,139 @@ class AgenticApiTest(unittest.TestCase):
                 self.assertEqual(stranger.get(ticket).status_code, 200)
             self.assertEqual(client.get(f'/files/{task_id}/evidence.png').status_code, 404)
 
-            old_version = status['versions'][0]
-            def rename_record(record):
-                record['porcelain']['name'] = '器物·已命名'
-                return record
-
-            storage.mutate_reconstruction(task_id, rename_record)
-            for payload, code in [
-                ({'instruction': '不要压扁侧面', 'mode': 'fast'}, 422),
-                ({'instruction': '重绘双耳', 'mode': 'deep'}, 503),
-                ({'instruction': '压扁一点', 'baseVersion': 'v9'}, 404),
-            ]:
-                response = client.post(f'/api/models/{task_id}/refine', json=payload)
-                self.assertEqual(response.status_code, code, response.text)
-            response = client.post(f'/api/models/{task_id}/refine',
-                                   json={'instruction': '压扁一点', 'mode': 'fast', 'baseVersion': 'v1'})
-            self.assertEqual(response.status_code, 202, response.text)
-            status = self.await_task(client, task_id, lambda data: data.get('refinement', {}).get('status') != 'processing')
-            self.assertEqual(status['refinement']['status'], 'success', status['refinement'])
-            self.assertEqual(status['currentVersion'], 'v2')
-            self.assertEqual(storage.reconstruction(task_id)['porcelain']['name'], '器物·已命名')
-            first, second = status['versions']
-            self.assertEqual(first, old_version)
-            self.assertEqual(second['parentId'], 'v1')
-            self.assertLess(second['assessment']['measurements']['depthRatio'], first['assessment']['measurements']['depthRatio'])
-            self.assertEqual(second['assessment']['basis'], 'geometry')
-
+            first, = status['versions']
+            response = client.post(f'/api/models/{task_id}/refine', json={'instruction': '保持侧背面釉色与纹饰'})
+            self.assertEqual(response.status_code, 503, response.text)
             model = client.get(f'/api/model/{task_id}').json()
-            self.assertEqual(model['modelUrl'], second['modelUrl'])
+            self.assertEqual(model['modelUrl'], first['modelUrl'])
             for route in ('/api/measure', '/api/quality'):
                 result = client.post(route, json={'modelUrl': model['modelUrl']})
                 self.assertEqual(result.status_code, 200, result.text)
             result = client.post('/api/fingerprint/search', json={'modelUrl': model['modelUrl'], 'top': 2})
             self.assertEqual(result.status_code, 200, result.text)
             historical = client.get(f'/api/model/{task_id}', params={'version': 'v1'}).raise_for_status().json()
-            self.assertEqual((historical['selectedVersion'], historical['currentVersion']), ('v1', 'v2'))
-            self.assertEqual(historical['modelUrl'], first['modelUrl'])
+            self.assertEqual((historical['selectedVersion'], historical['currentVersion']), ('v1', 'v1'))
             self.assertEqual(historical['porcelain']['params'], first['geometry']['params'])
-            old_fingerprint = client.post('/api/fingerprint/search', json={'modelUrl': first['modelUrl']}).raise_for_status().json()
-            self.assertEqual(old_fingerprint['fingerprint'], historical['porcelain']['fingerprint'])
             self.assertEqual(client.get(f'/api/model/{task_id}', params={'version': 'v999'}).status_code, 404)
-            self.assertEqual(client.get('/api/models?mode=agentic&summary=true').json()['items'][0]['currentVersion'], 'v2')
-            with patch('app.agent_pipeline.refine_scene', side_effect=ValueError('算子测试失败')):
-                failed = client.post(f'/api/models/{task_id}/refine', json={'instruction': '压扁一点'})
-                self.assertEqual(failed.status_code, 202, failed.text)
-                status = self.await_task(client, task_id, lambda data: data['refinement']['status'] != 'processing')
-                self.assertEqual(status['refinement']['status'], 'error')
-                self.assertEqual(status['currentVersion'], 'v2')
-                self.assertEqual(len(status['versions']), 2)
-            entered, release = Event(), Event()
-
-            def delayed_refinement(scene, actions):
-                if 'floor' in actions:
-                    entered.set()
-                    release.wait(8)
-                    raise ValueError('已取消的算子结束')
-                return refine_scene(scene, actions)
-
-            with patch('app.agent_pipeline.refine_scene', side_effect=delayed_refinement):
-                try:
-                    older = client.post(f'/api/models/{task_id}/refine', json={'instruction': '切平底部残留'})
-                    self.assertEqual(older.status_code, 202, older.text)
-                    self.assertTrue(entered.wait(5))
-                    duplicate = client.post(f'/api/models/{task_id}/refine', json={'instruction': '压扁一点'})
-                    self.assertEqual(duplicate.status_code, 409, duplicate.text)
-                    self.assertEqual(client.delete(f'/api/task/{task_id}').status_code, 200)
-                    newer = client.post(f'/api/models/{task_id}/refine', json={'instruction': '加厚一点', 'baseVersion': 'v1'})
-                    self.assertEqual(newer.status_code, 202, newer.text)
-                finally:
-                    release.set()
-                status = self.await_task(client, task_id, lambda data: data['refinement']['status'] != 'processing')
-                self.assertEqual(status['refinement']['status'], 'success', status['refinement'])
-                self.assertEqual(status['versions'][-1]['parentId'], 'v1')
-                self.assertNotEqual(status['currentVersion'], older.json()['refinement']['version'])
+            self.assertEqual(client.get('/api/models?mode=agentic&summary=true').json()['items'][0]['currentVersion'], 'v1')
             self.assertEqual(client.delete(f'/api/models/{task_id}').status_code, 200)
-            self.assertEqual(client.get(second['modelUrl']).status_code, 404)
+            self.assertEqual(client.get(first['modelUrl']).status_code, 404)
 
-    def test_cloud_workflow_retains_best_of_two_retries(self):
-        original = SAMPLE.read_bytes()
-        mesh = trimesh.creation.revolve([[0, 0], [4, 0], [8, 8], [8, 14], [6, 20], [2, 24], [2, 30], [0, 30]],
-                                       transform=trimesh.transformations.rotation_matrix(-math.pi / 2, [1, 0, 0]))
-        glb = trimesh.Scene(mesh).export(file_type='glb')
-        diagnosis = {**diagnose(original, use_vision=False), 'source': 'vlm', 'type': '抱月瓶',
-                     'flatProfile': True, 'depthRatio': .33}
-        opinions = [
-            {'score': 50, 'critical': True, 'defects': ['底座粘连'], 'repair': '修复器足'},
-            {'score': 75, 'critical': False, 'defects': ['侧面仍需校准'], 'repair': '继续修复侧面'},
-            {'score': 42, 'critical': True, 'defects': ['附件缺损'], 'repair': '修复附件'},
-            {'score': 81, 'critical': False, 'defects': [], 'repair': None},
-            ProviderError('视觉服务临时失败'),
-        ]
-        with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as folder, \
-             patch.object(storage, 'DB_PATH', str(Path(folder) / 'test.sqlite3')), \
-             patch.object(config, 'OUTPUT_DIR', folder), \
-             patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'QJQN_BIREFNET_ONNX': '',
-                                     'QJQN_GEMINI_IMAGE_MODEL': '', 'TOKENHUB_API_KEY': '', 'U2NET_HOME': folder}), \
-             patch('app.hunyuan_cloud_engine.is_available', return_value=True), \
-             patch('app.agent_pipeline.provider_status', return_value={'visionConfigured': True}), \
-             patch('app.agent_pipeline.image_edit_configured', return_value=True), \
-             patch('app.agent_pipeline.diagnose', return_value=diagnosis), \
-             patch('app.agent_pipeline.synthesize', return_value=(dict.fromkeys(('right', 'back', 'left'), original), {})), \
+    def test_cloud_preview_redraw_tool_use_and_manual_refinement(self):
+        from app.image_gen import GeneratedImage
+        from app.providers import AgentStepResult
+        from test_mouth_cavity import bottle
+
+        front = encode_image(Image.new('RGB', (120, 140), '#315cc0'))
+        side = encode_image(Image.new('RGB', (120, 140), '#4274c7'))
+        y, x = np.indices((140, 120))
+        foreground = ((x - 60) / 35) ** 2 + ((y - 75) / 53) ** 2 < 1
+        glb = trimesh.Scene(bottle(flat=.92)).export(file_type='glb')
+        inspect = ('inspect_closeup', {'region': 'belly', 'reason': '检查腹部'})
+        evidence = {'region': 'belly', 'observation': '器腹厚度偏差', 'root_cause': '侧视比例'}
+        bone = iter([inspect, ('edit_geometry', {**evidence, 'action': 'adjust_depth', 'value': .88}),
+                     inspect, ('edit_geometry', {**evidence, 'action': 'adjust_depth', 'value': .96}),
+                     ('finish', {'accept_version': 'v2', 'summary': '回滚后核验当前版本'}),
+                     inspect, ('edit_geometry', {**evidence, 'action': 'adjust_depth', 'value': .89}),
+                     ('finish', {'accept_version': 'v5', 'summary': '腹部已轻微调薄'})])
+        skin = iter([('finish', {'accept_version': 'v4', 'summary': '保留初始贴图'}),
+                     ('finish', {'accept_version': 'v6', 'summary': '贴图检查完成'})])
+        opinions = iter([True, False, True])
+        observed_closeups = []
+
+        def director(messages, tools, **_):
+            prompt = str(messages[0]['content'])
+            if tools:
+                names = {item['name'] for item in tools}
+                if names != {'finish', 'defer'}:
+                    self.assertNotEqual('edit_geometry' in names, 'retexture' in names)
+                stage = 'bone' if '当前阶段 bone' in prompt else 'skin'
+                name, args = next(bone if stage == 'bone' else skin)
+                if name in ('edit_geometry', 'finish'):
+                    from app.vision_agent import CHECKLISTS
+                    args = {**args, 'checklist': dict.fromkeys(CHECKLISTS[stage], 'pass')}
+                    if name == 'edit_geometry':
+                        args['checklist']['silhouette'] = 'fail'
+                if name == 'edit_geometry':
+                    observed_closeups.extend(part['image_url']['url'] for msg in messages
+                                             if isinstance(msg.get('content'), list) and 'image_url' in msg['content'][-1]
+                                             for part in msg['content'] if part.get('type') == 'image_url')
+                return AgentStepResult('', [{'id': 'tool-fixture', 'type': 'function',
+                                            'function': {'name': name, 'arguments': json.dumps(args)}}], None)
+            if '输出重建配方' in prompt:
+                return AgentStepResult('', [], {'vesselType': '青花瓶', 'mouthExpected': 'covered',
+                                                 'surfaceClass': 'painted_fine', 'reasoning': '保留彩绘纹饰'})
+            if '第一张实拍正面' in prompt:
+                return AgentStepResult('', [], {'score': 95, 'consistent': True, 'defects': [],
+                                                 'mouthExpected': 'covered', 'retryGuidance': ''})
+            return AgentStepResult('', [], {'improved': next(opinions)})
+
+        with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as directory, \
+             patch.object(storage, 'DB_PATH', str(Path(directory) / 'test.sqlite3')), \
+             patch.object(config, 'OUTPUT_DIR', directory), \
+             patch.dict(os.environ, {'QJQN_PRELOAD_MODELS': 'false', 'GEMINI_API_KEY': 'mock-vlm',
+                                     'QJQN_OFFLINE_DEMO': '0', 'QJQN_VISION_PROVIDER': 'gemini',
+                                     'QJQN_IMAGE_PROVIDER': 'gemini', 'QJQN_GEMINI_IMAGE_MODEL': 'mock-image',
+                                     'TOKENHUB_API_KEY': '', 'QJQN_AGENT_MAX_STEPS': '4'}), \
+             patch('app.reconstruction_engine._available', side_effect=lambda name: name == 'hunyuan_cloud'), \
+             patch('app.image_purifier._segment', return_value=(foreground, 'BiRefNet', [])), \
+             patch('app.image_purifier.generate_view', return_value=GeneratedImage(front, None, 'gemini', 'mock-image')) as image, \
+             patch('app.vision_agent.vision_agent_step', side_effect=director), \
              patch('app.agent_pipeline.reconstruct_cloud', return_value=glb) as cloud, \
-             patch('app.render_critic.vision_completion', side_effect=opinions) as vision, \
+             patch('app.render_critic.vision_completion', return_value={'score': 83, 'defects': []}), \
              TestClient(app) as client:
-            registration = client.post('/api/auth/register', json={'username': 'agent3d-cloud', 'password': 'agent3d-test-pass'})
-            self.assertEqual(registration.status_code, 200, registration.text)
-            response = client.post('/api/reconstruct/agentic', data={'engine': 'hunyuan_cloud', 'maxRefineRounds': 2},
-                                   files={'file': ('vessel.jpg', original, 'image/jpeg')})
+            self.assertEqual(client.post('/api/auth/register', json={
+                'username': 'agent3d-cloud', 'password': 'agent3d-test-pass',
+            }).status_code, 200)
+            # Both automatic edits approach the provided measurement. The visual reviewer vetoes the second.
+            response = client.post('/api/reconstruct/agentic', data={'aiMultiview': 'true', 'reviewViewsBefore3d': 'true',
+                                                                     'depth_width_ratio_override': '.65'},
+                                   files={'file': ('front.jpg', front, 'image/jpeg'),
+                                          'side_image': ('side.jpg', side, 'image/jpeg')})
             self.assertEqual(response.status_code, 202, response.text)
             task_id = response.json()['taskId']
+            path = f'/api/models/{task_id}'
+            data = self.await_task(client, task_id, lambda status: status['status'] != 'processing')
+            self.assertEqual(data['status'], 'awaiting_review', data.get('error'))
+            self.assertEqual(data['recipe']['vesselType'], '青花瓶')
+            self.assertEqual(set(data['multiviewUrls']), {'right', 'back', 'left', 'top'})
+            self.assertEqual(data['viewMeta']['right']['source'], 'real_photo')
+            self.assertEqual(image.call_count, 3)
+            cloud.assert_not_called()
+            self.assertEqual(client.post(f'{path}/regenerate-view', json={'angle': 'right'}).status_code, 409)
+            old_top = data['multiviewUrls']['top']
+            self.assertEqual(client.post(f'{path}/regenerate-view', json={'angle': 'top', 'guidance': '保留盖钮'}).status_code, 202)
+            data = self.await_task(client, task_id, lambda status: status['viewOperation']['status'] != 'processing')
+            self.assertEqual(data['viewOperation']['status'], 'success', data['viewOperation'])
+            self.assertNotEqual(data['multiviewUrls']['top'], old_top)
+            self.assertIn('保留盖钮', image.call_args.args[0])
+            self.assertEqual(client.post(f'{path}/confirm-views').status_code, 202)
+            self.assertEqual(client.post(f'{path}/confirm-views').status_code, 409)
             data = self.await_task(client, task_id, lambda status: status['status'] != 'processing')
             self.assertEqual(data['status'], 'success', data.get('error'))
-            self.assertEqual([version['id'] for version in data['versions']], ['v1', 'v2', 'v3'])
-            self.assertEqual(data['currentVersion'], 'v2')
-            self.assertEqual(cloud.call_count, 3)
+            self.assertEqual(data['currentVersion'], 'v4')
+            self.assertEqual([v['id'] for v in data['versions']], ['v1', 'v2', 'v4'])
             self.assertEqual(set(cloud.call_args.args[3]), {'right', 'back', 'left'})
-            self.assertEqual(set(data['multiviewUrls']), {'right', 'back', 'left'})
-            for basis, expected_note in [('geometry-vision', '视觉 50%'), ('geometry', '视觉服务调用失败')]:
-                response = client.post(f'/api/models/{task_id}/refine', json={
-                    'instruction': '只压扁肚子别压扁脖子', 'mode': 'fast', 'baseVersion': 'v2',
-                })
-                self.assertEqual(response.status_code, 202, response.text)
-                data = self.await_task(client, task_id, lambda status: status['refinement']['status'] != 'processing')
-                self.assertEqual(data['refinement']['status'], 'success', data['refinement'])
-                self.assertEqual(data['versions'][-1]['assessment']['basis'], basis)
-                self.assertIn(expected_note, data['versions'][-1]['assessment']['note'])
-            self.assertIn('颈口压成薄片', vision.call_args.args[2])
-            self.assertEqual(vision.call_count, 5)
-            self.assertEqual(cloud.call_count, 3)
+            cloud.assert_called_once()
+            closeup = next(entry for entry in data['toolTrace'] if entry['tool'] == 'inspect_closeup')
+            self.assertTrue(observed_closeups)
+            self.assertEqual(client.get(closeup['imageUrl']).status_code, 200)
+            compare = next(item for item in data['toolTrace'] if item.get('outcome') == 'rolled_back')
+            self.assertEqual(compare['retainedVersion'], 'v2')
+            self.assertEqual(client.get(compare['tripletUrl']).status_code, 200)
+            result = client.post(f'{path}/refine', json={'instruction': '保持青花纹饰，仅轻微削薄腹部', 'baseVersion': 'v4', 'mode': 'fast'})
+            self.assertEqual(result.status_code, 202, result.text)
+            data = self.await_task(client, task_id, lambda status: status['refinement']['status'] != 'processing')
+            self.assertEqual(data['refinement']['status'], 'success', data['refinement'])
+            self.assertEqual(data['currentVersion'], 'v6')
+            self.assertEqual(data['versions'][-1]['parentId'], 'v5')
+            initial = client.get(f'/api/model/{task_id}', params={'version': 'v1'}).raise_for_status().json()
+            self.assertEqual((initial['selectedVersion'], initial['currentVersion']), ('v1', 'v6'))
+            self.assertEqual(initial['modelUrl'], data['versions'][0]['modelUrl'])
 
     def test_cloud_request_contracts(self):
-        glb = trimesh.Scene(trimesh.creation.box()).export(file_type='glb')
-        references = {'right': b'right', 'back': b'back', 'left': b'left'}
+        glb = pbr_fixture()
+        references = {'right': b'right', 'back': b'back', 'left': b'left', 'top': b'top'}
 
         def tencent_api(request):
             if request.method == 'GET':
@@ -397,7 +482,7 @@ class AgenticApiTest(unittest.TestCase):
             if request.headers['x-tc-action'] == 'SubmitHunyuanTo3DProJob':
                 self.assertTrue(body['EnablePBR'])
                 self.assertEqual(body['ImageBase64'], 'ZnJvbnQ=')
-                self.assertEqual([entry['ViewType'] for entry in body['MultiViewImages']], list(references))
+                self.assertEqual([entry['ViewType'] for entry in body['MultiViewImages']], ['left', 'back', 'right'])
                 return httpx.Response(200, json={'Response': {'JobId': 'test-job'}})
             self.assertEqual(body, {'JobId': 'test-job'})
             return httpx.Response(200, json={'Response': {
@@ -405,20 +490,21 @@ class AgenticApiTest(unittest.TestCase):
             }})
 
         uploaded = []
+        uploaded_images = []
         def tripo_api(request):
             if request.url.host == 'cdn.tripo3d.ai':
                 self.assertNotIn('authorization', request.headers)
                 return httpx.Response(200, content=glb)
             self.assertEqual(request.headers['authorization'], 'Bearer test-token')
             if request.url.path == '/v3/files':
+                uploaded_images.append(request.content.split(b'\r\n\r\n', 1)[1].split(b'\r\n', 1)[0])
                 uploaded.append(f'test-token-{len(uploaded) + 1}')
                 return httpx.Response(200, json={'code': 0, 'data': {'file_token': uploaded[-1]}})
             if request.method == 'POST':
                 self.assertTrue(request.url.path.endswith('/multiview-to-model'))
                 body = json.loads(request.content)
-                self.assertEqual(body['inputs'], [
-                    {'front': uploaded[0]}, {'right': uploaded[1]}, {'back': uploaded[2]}, {'left': uploaded[3]},
-                ])
+                self.assertEqual(body['inputs'], uploaded)
+                self.assertEqual(uploaded_images, [b'front', b'left', b'back', b'right'])
                 self.assertTrue(body['pbr'])
                 return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'test-job'}})
             return httpx.Response(200, json={'code': 0, 'data': {
@@ -434,8 +520,15 @@ class AgenticApiTest(unittest.TestCase):
                 with patch.object(engine.httpx, 'Client', return_value=client):
                     self.assertEqual(engine.reconstruct(b'front', lambda *args: None, views=references), glb)
 
+    def test_pbr_service_rejects_untextured_glb(self):
+        from app.cloud_3d import validate_pbr_glb
+
+        with self.assertRaises(ProviderError):
+            validate_pbr_glb(trimesh.Scene(trimesh.creation.box()).export(file_type='glb'))
+        validate_pbr_glb(pbr_fixture())
+
     def test_tokenhub_submits_pbr_and_keeps_key_off_cos(self):
-        glb = trimesh.Scene(trimesh.creation.box()).export(file_type='glb')
+        glb = pbr_fixture()
         calls = []
 
         def api(request):

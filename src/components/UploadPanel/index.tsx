@@ -8,29 +8,27 @@ import {
   MediaTypeSelection,
 } from "@capacitor/camera";
 import type { MediaResult } from "@capacitor/camera";
-import { CaptureAdvice, CaptureGuide, CaptureOverlay } from "./CaptureGuide";
+import { CaptureAdvice, CaptureOverlay } from "./CaptureGuide";
 import { analyzeCapture } from "./captureAnalysis";
 import type { CaptureAnalysis } from "./captureAnalysis";
 import type { CaptureEvidence, MouthChoice } from "../../types/porcelain";
 
-export type ReconstructMode = "lathe" | "agentic" | "hunyuan";
-
 interface UploadPanelProps {
   onReconstruct: (file: File, mouth: MouthChoice, capture?: CaptureEvidence) => void;
   loading?: boolean;
-  mode?: ReconstructMode;
-  onModeChange?: (mode: ReconstructMode) => void;
-  hunyuanAvailable?: boolean;
+  initialFile?: File;
   agentOptions?: React.ReactNode;
+  multiviewShape?: boolean;
+  requiresExtraView?: boolean;
 }
 
 export function UploadPanel({
   onReconstruct,
   loading,
-  mode = "agentic",
-  onModeChange,
-  hunyuanAvailable = true,
+  initialFile,
   agentOptions,
+  multiviewShape,
+  requiresExtraView,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -47,16 +45,14 @@ export function UploadPanel({
   const [analysis, setAnalysis] = useState<CaptureAnalysis | null>(null);
   const [sideAnalysis, setSideAnalysis] = useState<CaptureAnalysis | null>(null);
   const [sideImage, setSideImage] = useState<File | null>(null);
+  const [additionalViews, setAdditionalViews] = useState<NonNullable<CaptureEvidence["additionalViews"]>>({});
   const [sidePreview, setSidePreview] = useState<string | null>(null);
   const [sideChecking, setSideChecking] = useState(false);
   const [showOverlay, setShowOverlay] = useState(true);
-  const [depthEdit, setDepthEdit] = useState("");
-  const pairedMode = mode === "agentic" || mode === "hunyuan";
   const roughRatio = analysis?.bodyRatio && sideAnalysis?.bodyRatio
     ? Math.min(1.15, Math.max(.22, sideAnalysis.bodyRatio / analysis.bodyRatio)) : undefined;
-  const ratio = depthEdit === "" ? roughRatio : Number(depthEdit);
-  const validOverride = depthEdit === "" || (Number.isFinite(ratio) && ratio! >= .22 && ratio! <= 1.15);
   const checks = analysis?.checks ?? [];
+  const sideMissing = requiresExtraView && !sideImage && !additionalViews.left && !additionalViews.back;
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   useEffect(() => () => { if (sidePreview) URL.revokeObjectURL(sidePreview); }, [sidePreview]);
@@ -67,7 +63,6 @@ export function UploadPanel({
     const isSide = target === "side";
     const setResult = isSide ? setSideAnalysis : setAnalysis;
     const setPending = isSide ? setSideChecking : setChecking;
-    setDepthEdit("");
     setPickError("");
     if (isSide) {
       setSideImage(f);
@@ -87,9 +82,13 @@ export function UploadPanel({
     });
   };
 
+  useEffect(() => {
+    if (initialFile) acceptFile(initialFile);
+  }, [initialFile]);
+
   const clearSide = () => {
     inspection.current.side++;
-    setSideImage(null); setSidePreview(null); setSideAnalysis(null); setSideChecking(false); setDepthEdit("");
+    setSideImage(null); setSidePreview(null); setSideAnalysis(null); setSideChecking(false);
   };
 
   async function mediaResultToFile(result: MediaResult, prefix: string) {
@@ -192,72 +191,7 @@ export function UploadPanel({
         </p>
       </div>
 
-      <div
-        className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-        role="radiogroup"
-        aria-label="重建模式"
-      >
-        {(
-          [
-            {
-              value: "lathe" as const,
-              title: "旋转体车削（推荐）",
-              detail: "按照片轮廓还原器形",
-              hint: "去高光、内腔隔离与三色证据",
-            },
-            {
-              value: "agentic" as const,
-              title: "智能体重建",
-              detail: "净化、质检与返工",
-              hint: "可比较版本并继续精修",
-            },
-            {
-              value: "hunyuan" as const,
-              title: "混元 3D",
-              detail: "本地 GPU 扩散白模",
-              hint: "通用大模型基线对照",
-            },
-          ]
-        ).map((item) => {
-          const selected = mode === item.value;
-          const disabled =
-            loading || (item.value === "hunyuan" && !hunyuanAvailable);
-          return (
-            <button
-              key={item.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={disabled}
-              onClick={() => onModeChange?.(item.value)}
-              className={
-                "rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
-                (selected
-                  ? "border-gold bg-gold/10"
-                  : "border-ink/15 bg-ivory/60 hover:border-gold/50")
-              }
-            >
-              <span className="flex items-center justify-between">
-                <span className="text-sm font-medium">{item.title}</span>
-                {selected && <span className="text-[11px] text-gold">已选</span>}
-              </span>
-              <span className="mt-0.5 block text-[11px] leading-4 text-ink-soft">
-                {item.detail}
-              </span>
-              <span className="mt-0.5 block text-[11px] leading-4 text-ink-soft/80">
-                {item.hint}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {mode === "agentic" && agentOptions}
-      {mode === "hunyuan" && hunyuanAvailable && (
-        <p className="-mt-1 text-[11px] leading-5 text-ink-soft">
-          首次使用需要加载模型。重建耗时取决于器形和显卡。
-        </p>
-      )}
-      <CaptureGuide />
+      {agentOptions}
 
       <div
         role="button"
@@ -371,27 +305,33 @@ export function UploadPanel({
             <input type="checkbox" checked={showOverlay} onChange={event => setShowOverlay(event.target.checked)} className="accent-gold" />
             显示拍摄诊断标注
           </label>
-          <CaptureAdvice analysis={analysis} agentic={pairedMode} disabled={loading || picking} onReplace={() => void choosePhoto()} />
+          <CaptureAdvice analysis={analysis} agentic disabled={loading || picking} onReplace={() => void choosePhoto()} />
           {(analysis.risks.includes("side-shadow") || analysis.risks.includes("plain-glaze")) && (
             <p className="rounded border border-gold/25 bg-gold/5 p-2 text-xs leading-5 text-ink-soft">
               {analysis.risks.includes("plain-glaze") ? "疑似单色低纹理釉面。" : ""}
               {analysis.risks.includes("side-shadow") ? "照片有明显明暗落差，建议用柔和光线并让镜头与器腹齐平。" : ""}
-              {pairedMode ? "本地重建会复核阴影、口沿和圆器轮廓。" : ""}
+
             </p>
           )}
         </>
       )}
 
-      {pairedMode && file && (
-        <details className="rounded-lg border border-gold/30 bg-gold/5 p-3 text-xs">
-          <summary className="cursor-pointer font-medium">补充一张 90° 侧面实拍图（可选）</summary>
-          <p className="mt-2 leading-5 text-ink-soft">扁壶和扁瓶尤其适用。保持器物完整入镜，手机与器腹齐平。</p>
+      {file && (
+        <details className="rounded-lg border border-gold/30 bg-gold/5 p-3 text-xs" open={multiviewShape || undefined}>
+          <summary className="cursor-pointer font-medium">
+            {multiviewShape ? "补充多视角实拍" : "补充多视角实拍（可选）"}
+          </summary>
+          <p className="mt-2 leading-5 text-ink-soft">
+            {requiresExtraView && "请补一张右侧、左侧或背面照片用于多视角出模。"}
+            侧面拍摄时与器腹齐平。俯拍时请拍清完整口沿。
+          </p>
           <input type="file" accept="image/*" ref={sideInputRef} hidden onChange={event => onPick(event, "side")} />
           <input type="file" accept="image/*" capture="environment" ref={sideCameraRef} hidden onChange={event => onPick(event, "side")} />
           <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" className="btn-ghost !min-h-8 !px-2 !py-1 text-xs" disabled={loading || picking} onClick={() => void takePhoto("side")}>拍侧面</button>
-            <button type="button" className="btn-ghost !min-h-8 !px-2 !py-1 text-xs" disabled={loading || picking} onClick={() => void choosePhoto("side")}>选择侧面照片</button>
-            {sideImage && <button type="button" className="text-gold underline" disabled={loading} onClick={clearSide}>清空侧面图</button>}
+            <button type="button" className="btn-ghost !min-h-8 !px-2 !py-1 text-xs" disabled={loading || picking} onClick={() => void takePhoto("side")}>拍右侧</button>
+            <button type="button" className="btn-ghost !min-h-8 !px-2 !py-1 text-xs" disabled={loading || picking}
+              onClick={() => void choosePhoto("side")}>选择右侧 90° 实拍</button>
+            {sideImage && <button type="button" className="text-gold underline" disabled={loading} onClick={clearSide}>清空右侧图</button>}
           </div>
           {sidePreview && <div className="relative mt-3 inline-block max-w-full">
             <img src={sidePreview} alt="侧面预览" className="block max-h-36 max-w-full rounded" />
@@ -399,16 +339,28 @@ export function UploadPanel({
           </div>}
           {sideImage && <div className="mt-2 space-y-2 leading-5 text-ink-soft" aria-live="polite">
             {sideChecking ? <p>正在检查侧面照片…</p> : sideAnalysis && <p>侧面体检 · {sideAnalysis.checks.find(check => check.label === "器型完整")?.detail}</p>}
-            {ratio !== undefined && validOverride && <p className="font-medium text-ink">基于正面与侧面照片{depthEdit === "" ? "初估" : "手动约束"}：腹部厚宽比 ≈ {ratio.toFixed(2)}。{ratio < .78 ? "疑似扁腹，出模后会核对侧面厚度。" : "接近较厚或圆腹器型。"}</p>}
-            {roughRatio === undefined && !sideChecking && <p>预览暂未测出比例。提交后会用净化轮廓重新核验。</p>}
-            <label className="flex items-center justify-between gap-2">
-              手动调整（留空由后端核验）
-              <input type="number" min=".22" max="1.15" step=".01" value={depthEdit} disabled={loading}
-                onChange={event => setDepthEdit(event.target.value)} placeholder={roughRatio?.toFixed(2) ?? "自动"}
-                className="w-20 rounded border border-ink/20 bg-paper px-2 py-1" />
-            </label>
-            {!validOverride && <p role="alert" className="text-red-700">厚宽比请填写 0.22–1.15。</p>}
+            {roughRatio !== undefined && <p>照片预估腹部厚宽比 {roughRatio.toFixed(2)}，提交后复核。</p>}
           </div>}
+          <div className="mt-3 grid gap-2 border-t border-gold/25 pt-3 sm:grid-cols-3">
+            {([["left", "左侧 90° 实拍"], ["back", "背面 180° 实拍"], ["top", "俯视实拍"]] as const).map(([angle, label]) => (
+              <div key={angle}>
+                <label className="block">{label}
+                  <input type="file" accept="image/*" disabled={loading}
+                    className="mt-1 block w-full"
+                    onChange={event => {
+                      const photo = event.target.files?.[0];
+                      if (photo) setAdditionalViews(previous => ({ ...previous, [angle]: photo }));
+                      event.currentTarget.value = "";
+                    }} />
+                </label>
+                {additionalViews[angle] && <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <span className="break-all">{additionalViews[angle]?.name}</span>
+                  <button type="button" disabled={loading} className="text-gold underline"
+                    onClick={() => setAdditionalViews(previous => ({ ...previous, [angle]: undefined }))}>清空{label}</button>
+                </div>}
+              </div>
+            ))}
+          </div>
         </details>
       )}
 
@@ -430,7 +382,7 @@ export function UploadPanel({
       <button
         type="button"
         className="btn-gold disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={!file || loading || checking || (pairedMode && (sideChecking || !validOverride))}
+        disabled={!file || loading || checking || sideChecking || sideMissing}
         onClick={() =>
           file &&
           onReconstruct(
@@ -438,14 +390,14 @@ export function UploadPanel({
             mouth,
             {
               risks: analysis?.risks ?? [],
-              sideImage: pairedMode ? sideImage ?? undefined : undefined,
+              rightImage: sideImage ?? undefined,
+              additionalViews,
               depthHint: roughRatio,
-              depthOverride: depthEdit === "" ? undefined : ratio,
             },
           )
         }
       >
-        {loading ? "正在复原…" : "开始三维复原"}
+        {loading ? "正在复原…" : multiviewShape ? "开始多视角重建" : "开始三维复原"}
       </button>
     </div>
   );

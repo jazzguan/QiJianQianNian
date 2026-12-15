@@ -71,21 +71,54 @@ def _handle_holes(surface, lip):
     return find_handle_holes(mask, center)
 
 
-def visible_handle_holes(mesh, surface, holes):
-    """Count apertures that a frontal ray can actually pass through."""
-    if not holes:
-        return []
-    h, w = surface.mask.shape
-    upper = max(rows.max() for rows, _ in holes) + 1
+def frontal_coverage(mesh, shape, width, *, upper=None):
+    """Rasterize geometry in the photograph's coordinate system."""
+    h, w = shape
+    upper = h if upper is None else upper
     projected = np.column_stack([
-        (mesh.vertices[:, 0] / surface.width + .5) * (w - 1),
+        (mesh.vertices[:, 0] / width + .5) * (w - 1),
         (1 - mesh.vertices[:, 1] / DISPLAY_HEIGHT) * (h - 1),
     ])
     triangles = np.rint(projected).astype(np.int32)[mesh.faces]
     covered = np.zeros((upper, w), dtype=np.uint8)
     for triangle in triangles[triangles[:, :, 1].min(axis=1) < upper]:
         cv2.fillConvexPoly(covered, triangle, 1)
+    return covered.astype(bool)
+
+
+def visible_handle_holes(mesh, surface, holes):
+    """Count apertures that a frontal ray can actually pass through."""
+    if not holes:
+        return []
+    upper = max(rows.max() for rows, _ in holes) + 1
+    covered = frontal_coverage(mesh, surface.mask.shape, surface.width, upper=upper)
     return [bool(covered[rows, columns].mean() < .45) for rows, columns in holes]
+
+
+def registered_handle_passages(mesh, surface, holes):
+    """Match photo apertures to nearby clear rays in the front projection."""
+    if not holes:
+        return []
+    h, w = surface.mask.shape
+    covered = frontal_coverage(mesh, (h, w), surface.width)
+    open_holes = find_handle_holes(covered, (w - 1) / 2)
+    results = []
+    for rows, columns in holes:
+        if covered[rows, columns].mean() < .45:
+            results.append(True)
+            continue
+        visible = False
+        for y, x in open_holes:
+            dy, dx = round(y.mean() - rows.mean()), round(x.mean() - columns.mean())
+            if abs(dx) > .03 * w or abs(dy) > .025 * h or len(y) < .6 * len(rows):
+                continue
+            target_y, target_x = rows + dy, columns + dx
+            if (target_y.min() >= 0 and target_y.max() < h and target_x.min() >= 0 and target_x.max() < w
+                    and covered[target_y, target_x].mean() < .45):
+                visible = True
+                break
+        results.append(visible)
+    return results
 
 
 def preview_preserves_openings(mesh, surface, handle_count, mouth_open):
@@ -252,7 +285,7 @@ def _fit_paired_ear_mesh(mesh, surface, band):
     return trimesh.util.concatenate([body, ears])
 
 
-def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None):
+def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None, target_faces=None, allow_ears=True):
     """Return the corrected mesh, mouth state/evidence, and count of photo openings."""
     lip = photo_lip(surface)
     mouth = find_opening(mesh)
@@ -260,7 +293,7 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     evidence = "photo" if requested == "auto" else "user"
     if status == "unknown":
         evidence = "uncertain"
-    holes = _handle_holes(surface, lip)
+    holes = _handle_holes(surface, lip) if allow_ears else []
     present = visible_handle_holes(mesh, surface, holes)
     missing = [hole for hole, opened in zip(holes, present) if not opened]
     repair_mouth = lip.radius > .45 and (
@@ -280,7 +313,8 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
                 return attached, mouth, kept_status, kept_evidence, len(holes)
         return mesh, mouth, "unknown", "uncertain", sum(present)
 
-    step = max(.137, mesh.extents.max() / 235, surface.width / 235)
+    resolution = 540 if target_faces else 235
+    step = max(.056 if target_faces else .137, mesh.extents.max() / resolution, surface.width / resolution)
     mn, mx = mesh.bounds
     x = np.arange(min(mn[0], -surface.width / 2) - 3 * step, max(mx[0], surface.width / 2) + 3 * step, step)
     y = np.arange(-2.5 * step, DISPLAY_HEIGHT + 3 * step, step)
@@ -314,7 +348,7 @@ def refine_upload_topology(mesh, surface, requested="auto", *, handle_band=None)
     created.fix_normals()
     created.vertices[:, 1] -= created.bounds[0, 1]
     created.vertices[:, 1] *= DISPLAY_HEIGHT / created.extents[1]
-    target_faces = 70000 if len(mesh.faces) < 65000 else 110000
+    target_faces = target_faces or (70000 if len(mesh.faces) < 65000 else 110000)
     if len(created.faces) > target_faces:
         trimmed = created.simplify_quadric_decimation(face_count=target_faces)
         if trimmed.is_watertight and trimmed.euler_number == created.euler_number:

@@ -71,6 +71,20 @@ class FrontSurface:
         Image.fromarray(colors).save(buffer, format="JPEG", quality=95, subsampling=0)
         self.atlas = Image.open(io.BytesIO(buffer.getvalue()))
 
+    def reference_photo(self, original):
+        """Return the registered photo crop with unobserved pixels transparent."""
+        photo = self.atlas.copy()
+        if original is not None:
+            image = ImageOps.exif_transpose(original).convert('RGB')
+            sx, sy = np.asarray(image.size) / self.frame_size
+            if abs(sx / sy - 1.) <= .01:
+                x0, y0, x1, y1 = self.projection['sourceBounds']
+                box = tuple(np.rint([x0 * sx, y0 * sy, (x1 + 1) * sx, (y1 + 1) * sy]).astype(int))
+                photo = image.crop(box)
+        photo = photo.convert('RGBA')
+        photo.putalpha(Image.fromarray(self.mask).convert('L').resize(photo.size, Image.Resampling.LANCZOS))
+        return photo
+
     def texture_from_original(self, original):
         """Recover registered photo detail inside the cleaned foreground only."""
         original = ImageOps.exif_transpose(original).convert("RGB")

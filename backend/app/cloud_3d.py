@@ -1,4 +1,5 @@
 """Shared primitives for bounded cloud generation and authenticated asset retrieval."""
+import json
 import os
 import time
 from urllib.parse import urlsplit
@@ -48,11 +49,46 @@ def download_asset(client, url, domains, max_megabytes):
     return bytes(data)
 
 
-def download_glb(client, url, domains):
+def download_glb(client, url, domains, *, require_pbr=False):
     data = download_asset(client, url, domains, 150)
     if len(data) < 20 or data[:4] != b'glTF' or int.from_bytes(data[8:12], 'little') != len(data):
         raise ProviderError('3D 服务返回的文件不是完整的 GLB')
+    if require_pbr:
+        validate_pbr_glb(data)
     return data
+
+
+def validate_pbr_glb(data):
+    try:
+        chunk_size = int.from_bytes(data[12:16], 'little')
+        if data[4:8] != b'\x02\x00\x00\x00' or data[16:20] != b'JSON' or not 0 < chunk_size <= len(data) - 20:
+            raise ValueError()
+        manifest = json.loads(data[20:20 + chunk_size])
+        materials, textures, images = (manifest.get(key, []) for key in ('materials', 'textures', 'images'))
+        used = {primitive['material'] for mesh in manifest['meshes'] for primitive in mesh['primitives']
+                if 'material' in primitive and 'TEXCOORD_0' in primitive['attributes']}
+        materials = [materials[index] for index in used]
+
+        def embedded(ref):
+            texture = textures[ref['index']]
+            source = texture.get('source')
+            if source is None:
+                source = next(entry['source'] for entry in texture.get('extensions', {}).values()
+                              if isinstance(entry, dict) and 'source' in entry)
+            image = images[source]
+            return 'bufferView' in image or image.get('uri', '').startswith('data:image/')
+
+        complete = False
+        for material in materials:
+            pbr = material.get('pbrMetallicRoughness', {})
+            color = pbr.get('baseColorTexture')
+            maps = [entry for entry in (material.get('normalTexture'), pbr.get('metallicRoughnessTexture')) if entry]
+            complete |= bool(color and embedded(color) and maps and all(embedded(item) for item in maps))
+        if complete:
+            return
+    except (ValueError, KeyError, IndexError, StopIteration, TypeError, AttributeError):
+        pass
+    raise ProviderError('云端 GLB 缺少内嵌的 PBR 基础色与光照材质贴图')
 
 
 def wait_for_job(query, progress, *, pending, success):

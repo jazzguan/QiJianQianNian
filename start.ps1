@@ -16,7 +16,7 @@ if ($Demo) {
     $env:QJQN_OFFLINE_DEMO = '1'
 }
 function Test-BackendRuntime([string]$Runtime, [string[]]$Prefix = @()) {
-    & $Runtime @Prefix -c 'import cv2, httpx, onnxruntime, uvicorn; from app.main import app; from app import agent_pipeline' 2>$null
+    & $Runtime @Prefix -c 'import cv2, httpx, manifold3d, onnxruntime, uvicorn; from app.main import app; from app import agent_pipeline' 2>$null
     return $LASTEXITCODE -eq 0
 }
 $uvicornArgs = @('-m', 'uvicorn', 'app.main:app', '--host', $listenAddress, '--port', "$Port")

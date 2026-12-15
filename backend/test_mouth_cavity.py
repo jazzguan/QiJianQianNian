@@ -83,7 +83,7 @@ class MouthCavityTests(unittest.TestCase):
         diagnosis = diagnose(None, use_vision=False)
         _, _, grid, *_ = review(trimesh.Scene(repaired), None, diagnosis, 'hunyuan', None,
                                 use_vision=False, allow_redraw=False)
-        self.assertEqual(grid.info['topView'].size, (384, 384))
+        self.assertEqual(grid.info['topView'].size, (512, 512))
 
     def test_local_photo_projection_assigns_open_cavity_independent_material(self):
         scene, _ = open_mouth(trimesh.Scene(bottle()), .75)

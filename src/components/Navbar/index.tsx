@@ -3,17 +3,17 @@ import { useAuth } from "../../stores/Platform";
 
 const links = [
   { to: "/", label: "首页", end: true },
-  { to: "/shape-reconstruction", label: "三维重建", end: false },
+  { to: "/reconstruction", label: "三维重建", end: false },
   { to: "/shape-space", label: "器型图谱", end: false },
-  { to: "/shape-evolution", label: "演化对比", end: false },
+  { to: "/library", label: "文物库", end: false },
   { to: "/shape-learning", label: "形制练习", end: false },
 ];
 
 const mobileLinks = [
   { to: "/", label: "首页", end: true },
-  { to: "/shape-reconstruction", label: "重建", end: false },
+  { to: "/reconstruction", label: "重建", end: false },
   { to: "/shape-space", label: "图谱", end: false },
-  { to: "/shape-evolution", label: "对比", end: false },
+  { to: "/library", label: "文物库", end: false },
   { to: "/shape-learning", label: "练习", end: false },
 ];
 

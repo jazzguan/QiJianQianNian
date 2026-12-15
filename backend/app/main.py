@@ -23,6 +23,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from typing import Literal
 
+from .providers import ProviderError, provider_status
 from . import config, storage
 from .comparison_routes import router as comparison_router
 from .fingerprint_routes import router as fingerprint_router
@@ -31,7 +32,6 @@ from .multiview_routes import router as multiview_router
 from .platform_routes import current_user, inspect_image, require_user, router as platform_router
 from .profile_routes import router as profile_router
 from .profile_study import router as study_router
-from .providers import ProviderError, provider_status
 from .quality import quality_report
 from .quality_routes import router as quality_router
 from .uncertainty import (
@@ -347,6 +347,9 @@ def startup():
             elif task.get('refinement', {}).get('status') == 'processing':
                 task['refinement'] = dict(status='error', stage='精修中断', error='服务重启中断了本次精修。')
                 db.execute('UPDATE reconstructions SET data=? WHERE id=?',(json.dumps(task,ensure_ascii=False),row['id']))
+            elif task.get('viewOperation', {}).get('status') == 'processing':
+                task['viewOperation'].update(status='error', error='服务重启中断了本次重画，可重新提交。')
+                db.execute('UPDATE reconstructions SET data=? WHERE id=?',(json.dumps(task,ensure_ascii=False),row['id']))
     if os.environ.get('QJQN_PRELOAD_MODELS','true').lower() not in {'0','false','no','off'}:
         from .reconstruction_engine import start_preload
         start_preload()
@@ -354,14 +357,20 @@ def startup():
 
 @app.get('/health')
 def health():
-    from .image_purifier import image_edit_configured
-    from .reconstruction_engine import status
+    from .image_gen import image_gen_status
+    from .reconstruction_engine import CLOUD_ENGINES, TURBO_ENGINE, status
+
     engine_status = status()
     model = engine_status.get('hunyuanModel', {})
-    return {'ok':True,'modelLoaded':MODEL_LOADED or model.get('status') == 'ready',
-            'device':model.get('device', 'cpu'),
-            'agentImageEditing': image_edit_configured(),
-            'visionOptionalForReconstruction':True,**engine_status,**provider_status()}
+    installed = {item['name'] for item in engine_status['singleImageEngines'] if item['available']}
+    vision, image = provider_status(), image_gen_status()
+    return {'ok': True, 'modelLoaded': MODEL_LOADED or model.get('status') == 'ready',
+            'device': model.get('device', 'cpu'), 'agentImageEditing': image['imageEditConfigured'],
+            'visionOptionalForReconstruction': True, **engine_status, **vision, **image,
+            'vlmModel': vision.get('visionModel'), 'cloud3dEngines': [key for key in CLOUD_ENGINES if key in installed],
+            'capabilities': {'visionDirector': vision['visionConfigured'], 'imageGeneration': image['imageEditConfigured'],
+                             TURBO_ENGINE: engine_status['hunyuanMvTurboInstalled'],
+                             **{key: key in installed for key in (*CLOUD_ENGINES, 'hunyuan')}}}
 
 
 async def _read_reconstruction_image(file, height):
@@ -403,49 +412,77 @@ def _start_reconstruction(image, user, values, worker, args):
 
 
 def _start_agentic(image, user, engine, height, multiview, rounds, baseline=False, shape_prior='auto', reflection_cut=None,
-                   side_image=None, depth_hint=None, depth_override=None, capture_risks=(), mouth='auto'):
+                   side_image=None, depth_hint=None, depth_override=None, capture_risks=(), mouth='auto', review_views=False,
+                   output_quality='standard', additional_photos=None):
     from .agent_pipeline import run_pipeline
-    from .reconstruction_engine import AGENT_ENGINES, agent_engine
+    from .reconstruction_engine import AGENT_ENGINES, TURBO_ENGINE, agent_engine
 
     requested = engine.strip().lower() or 'auto'
     if requested not in {'auto', *AGENT_ENGINES}:
         raise HTTPException(422, '不支持的智能体重建引擎')
+    if output_quality == 'high' and requested == 'tripo_cloud':
+        raise HTTPException(422, '2K 百万面档目前只支持混元引擎')
+    if requested == TURBO_ENGINE:
+        from .image_purifier import image_edit_configured
+
+        if output_quality == 'high':
+            raise HTTPException(422, '混元 2mv Turbo 当前输出标准档白模')
+        photos = [image, *([side_image] if side_image is not None else []), *(additional_photos or {}).values()]
+        if len(set(photos)) != len(photos):
+            raise HTTPException(422, '每个视角请上传不同的照片')
+        if side_image is None and not (additional_photos or {}).keys() & {'left', 'back'} and not (multiview and image_edit_configured()):
+            raise HTTPException(422, '混元 2mv Turbo 至少需要正面和一张侧面或背面参考图')
     try:
-        resolved = agent_engine(requested)
+        has_angles = side_image is not None or bool((additional_photos or {}).keys() & {'left', 'back'})
+        resolved = agent_engine(requested, high_quality=output_quality == 'high', multiview=has_angles)
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from None
     return _start_reconstruction(image, user, dict(
         mode='cloud-direct' if baseline else 'agentic', engine=requested, resolvedEngine=resolved,
-        enableMultiview=multiview, maxRefineRounds=rounds, inputHeightCm=height, shapePrior=shape_prior,
+        enableMultiview=multiview, aiMultiview=multiview, reviewViewsBefore3d=review_views and multiview, maxRefineRounds=rounds, inputHeightCm=height, shapePrior=shape_prior,
         reflectionCutOverride=reflection_cut,
         depthWidthRatioHint=depth_hint, depthWidthRatioOverride=depth_override, captureRisks=capture_risks,
-        mouthMode=mouth,
-        agentTrace=[], versions=[],
+        mouthMode=mouth, outputQuality=output_quality,
+        agentTrace=[], toolTrace=[], versions=[],
         originalImageUrl=None, purifiedImageUrl=None, multiviewUrls={},
-    ), run_pipeline, (baseline, side_image))
+    ), run_pipeline, (baseline, side_image, additional_photos))
 
 
 @app.post('/api/reconstruct/agentic', status_code=202)
 async def reconstruct_agentic(
     file: UploadFile=File(...), engine: str=Form('auto'),
-    enableMultiview: bool=Form(True), maxRefineRounds: int=Form(2, ge=0, le=2),
+    enableMultiview: bool=Form(False), aiMultiview: bool | None=Form(None),
+    reviewViewsBefore3d: bool=Form(False), maxRefineRounds: int=Form(4, ge=0, le=4),
     shapePrior: Literal['auto', 'flat']=Form('auto'),
     mouth: Literal['auto', 'open', 'covered']=Form('auto'),
+    outputQuality: Literal['standard', 'high']=Form('standard'),
     reflectionCut: float | None=Form(None, ge=.62, le=.97),
     side_image: UploadFile | None=File(None),
+    right_image: UploadFile | None=File(None),
+    left_image: UploadFile | None=File(None),
+    back_image: UploadFile | None=File(None),
+    top_image: UploadFile | None=File(None),
     depth_width_ratio_hint: float | None=Form(None, ge=.22, le=1.15),
     depth_width_ratio_override: float | None=Form(None, ge=.22, le=1.15),
     capture_risks: str=Form('', max_length=150),
     height: str=Form(None), user=Depends(require_user),
 ):
     image, height_cm = await _read_reconstruction_image(file, height)
-    side = (await _read_reconstruction_image(side_image, None))[0] if side_image is not None else None
+    right = right_image if right_image is not None else side_image
+    side = (await _read_reconstruction_image(right, None))[0] if right is not None else None
+    additional_photos = {angle: (await _read_reconstruction_image(photo, None))[0]
+                         for angle, photo in (('left', left_image), ('back', back_image), ('top', top_image))
+                         if photo is not None}
     if side is None and (depth_width_ratio_hint is not None or depth_width_ratio_override is not None):
         raise HTTPException(422, '厚宽比需配对实际侧面照片')
-    return _start_agentic(image, user, engine, height_cm, enableMultiview, maxRefineRounds,
+    from .reconstruction_engine import TURBO_ENGINE
+
+    multiview = (enableMultiview and engine.strip().lower() != TURBO_ENGINE) if aiMultiview is None else aiMultiview
+    return _start_agentic(image, user, engine, height_cm, multiview, maxRefineRounds, review_views=reviewViewsBefore3d,
                           shape_prior=shapePrior, reflection_cut=reflectionCut, side_image=side,
                           depth_hint=depth_width_ratio_hint, depth_override=depth_width_ratio_override,
-                          capture_risks=capture_risks.split(','), mouth=mouth)
+                          capture_risks=capture_risks.split(','), mouth=mouth, output_quality=outputQuality,
+                          additional_photos=additional_photos)
 
 
 @app.post('/api/reconstruct/import', status_code=202)
@@ -477,7 +514,7 @@ async def import_reconstruction(model: UploadFile=File(...), photo: UploadFile |
             raise HTTPException(422, 'GLB 文件不完整')
         result = _start_reconstruction(image, user, dict(
             mode='agentic', engine='external-glb', resolvedEngine='external-glb', shapePrior=shapePrior,
-            agentTrace=[], versions=[], originalImageUrl=None, purifiedImageUrl=None, multiviewUrls={},
+            agentTrace=[], toolTrace=[], versions=[], originalImageUrl=None, purifiedImageUrl=None, multiviewUrls={},
         ), run_import, (path, filename[:-4].strip()[:90] or '导入器物'))
         submitted = True
         return result
@@ -506,8 +543,9 @@ async def reconstruct(file: UploadFile=File(...),engine: str=Form(None),mouth: s
 def task_status(task_id: str,user=Depends(require_user)):
     task = owned_task(task_id,user)
     result = {key:task.get(key) for key in ('taskId','status','stage','progress','error')}
-    for key in ('mode', 'resolvedEngine', 'agentTrace', 'diagnosis', 'originalImageUrl', 'purifiedImageUrl',
-                'multiviewUrls', 'versions', 'currentVersion', 'refinement', 'importStats'):
+    for key in ('mode', 'resolvedEngine', 'outputQuality', 'agentTrace', 'diagnosis', 'originalImageUrl', 'purifiedImageUrl',
+                'multiviewUrls', 'viewMeta', 'recipe', 'shapeInputAngles', 'toolTrace', 'viewOperation',
+                'versions', 'currentVersion', 'refinement', 'importStats'):
         if key in task:
             result[key] = task[key]
     return result
@@ -517,12 +555,68 @@ def task_status(task_id: str,user=Depends(require_user)):
 def cancel_task(task_id: str,user=Depends(require_user)):
     owned_task(task_id,user)
     def cancel(task):
-        if task['status'] == 'processing':
+        if task['status'] in {'processing', 'awaiting_review'}:
             task.update(status='cancelled', stage='已取消')
+            task.pop('viewOperation', None)
         elif task.get('refinement', {}).get('status') == 'processing':
             task['refinement'] = dict(status='cancelled', stage='精修已取消')
     storage.mutate_reconstruction(task_id, cancel)
     return {'ok':True}
+
+
+class RegenerateViewRequest(BaseModel):
+    angle: Literal['right', 'back', 'left', 'top']
+    guidance: str = Field(default='', max_length=400)
+
+
+@app.post('/api/models/{task_id}/regenerate-view', status_code=202)
+def regenerate_view(task_id: str, body: RegenerateViewRequest, user=Depends(require_user)):
+    from .agent_pipeline import run_view_regeneration
+    from .image_purifier import image_edit_configured
+
+    owned_task(task_id, user)
+    if not image_edit_configured():
+        raise HTTPException(503, '多视角生图服务未配置')
+    operation = uuid.uuid4().hex
+
+    def reserve(data):
+        if data['status'] not in {'awaiting_review', 'success'} or not data.get('purifiedImageUrl'):
+            raise HTTPException(409, '当前任务无法重画参考图')
+        if data.get('viewOperation', {}).get('status') == 'processing' or data.get('refinement', {}).get('status') == 'processing':
+            raise HTTPException(409, '当前任务已有操作进行中')
+        meta = data.get('viewMeta', {}).get(body.angle, {})
+        if meta.get('source') == 'real_photo' or meta.get('provider') == 'user_supplied':
+            raise HTTPException(409, '用户上传的照片或参考图不能重画')
+        if (data.get('recipe') or {}).get('condition') == 'damaged':
+            raise HTTPException(409, '需保留实物残损，请用实拍替代生成参考图')
+        data['viewOperation'] = {'id': operation, 'status': 'processing', 'angle': body.angle}
+
+    data = storage.mutate_reconstruction(task_id, reserve)
+    if data is None:
+        raise HTTPException(404, '任务不存在')
+    threading.Thread(target=run_view_regeneration, args=(task_id, body.angle, body.guidance, operation), daemon=True).start()
+    return {'taskId': task_id, 'status': data['status'], 'viewOperation': data['viewOperation']}
+
+
+@app.post('/api/models/{task_id}/confirm-views', status_code=202)
+def confirm_views(task_id: str, user=Depends(require_user)):
+    from .agent_pipeline import run_pipeline
+
+    owned_task(task_id, user)
+
+    def confirm(data):
+        if data['status'] != 'awaiting_review' or data.get('viewOperation', {}).get('status') == 'processing':
+            raise HTTPException(409, '当前任务无法确认多视角参考图')
+        data.update(status='processing', stage='已确认参考图，等待三维生成')
+
+    original = Path(config.OUTPUT_DIR, f'{task_id}.jpg')
+    if not original.is_file():
+        raise HTTPException(409, '正面原照不可用')
+    image = original.read_bytes()
+    if storage.mutate_reconstruction(task_id, confirm) is None:
+        raise HTTPException(404, '任务不存在')
+    threading.Thread(target=run_pipeline, args=(task_id, image), kwargs={'resume': True}, daemon=True).start()
+    return {'taskId': task_id, 'status': 'processing'}
 
 
 class RefineRequest(BaseModel):
@@ -534,10 +628,8 @@ class RefineRequest(BaseModel):
 
 @app.post('/api/models/{task_id}/refine', status_code=202)
 def refine_model(task_id: str, body: RefineRequest, user=Depends(require_user)):
-    from .agent_pipeline import artifacts_lock, run_refinement
-    from .image_purifier import image_edit_configured
-    from .interactive_refine import plan_instruction
-    from .reconstruction_engine import CLOUD_ENGINES, agent_engine
+    from .agent_pipeline import artifacts_lock
+    from .vision_agent import run_refinement_loop
 
     task = owned_task(task_id, user)
     if task.get('mode') != 'agentic' or task['status'] != 'success':
@@ -545,38 +637,29 @@ def refine_model(task_id: str, body: RefineRequest, user=Depends(require_user)):
     instruction = body.instruction.strip()
     if len(instruction) < 2:
         raise HTTPException(422, '请描述要精修的部位')
-    try:
-        plan = plan_instruction(instruction, body.mode)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
-    if plan.route == 'deep':
-        if task['resolvedEngine'] not in CLOUD_ENGINES or not image_edit_configured():
-            raise HTTPException(503, '重绘精修需要已配置的云端 3D 引擎和图像编辑模型')
-        try:
-            agent_engine(task['resolvedEngine'])
-        except RuntimeError as exc:
-            raise HTTPException(503, str(exc)) from None
+    if not provider_status()['visionConfigured']:
+        raise HTTPException(503, '自然语言精修需要配置 VLM 视觉导演')
 
     operation_id = uuid.uuid4().hex
 
     def reserve(data):
-        if data.get('refinement', {}).get('status') == 'processing':
-            raise HTTPException(409, '该模型已有一次精修进行中')
+        if data.get('refinement', {}).get('status') == 'processing' or data.get('viewOperation', {}).get('status') == 'processing':
+            raise HTTPException(409, '该模型已有操作进行中')
         source = body.baseVersion or data['currentVersion']
         if not any(version['id'] == source for version in data['versions']):
             raise HTTPException(404, '指定的模型版本不存在')
         sequence = data.get('versionSequence') or max(int(version['id'][1:]) for version in data['versions'])
         if len(data['versions']) >= 99 or sequence >= 999:
             raise HTTPException(409, '该任务已达到版本上限')
-        data['versionSequence'] = sequence + 1
         data['refinement'] = dict(status='processing', stage='等待精修', progress=0, parentId=source,
-                                  route=plan.route, operationId=operation_id, version=f'v{sequence + 1}')
+                                  route='director', operationId=operation_id, version=f'v{sequence + 1}')
 
     with artifacts_lock:
         data = storage.mutate_reconstruction(task_id, reserve)
         if data is None:
             raise HTTPException(404, '任务不存在')
-        threading.Thread(target=run_refinement, args=(task_id, plan, instruction, operation_id, body.visualReview), daemon=True).start()
+        threading.Thread(target=run_refinement_loop, args=(task_id, instruction, data['refinement']['parentId'], operation_id),
+                         daemon=True).start()
     return {'taskId': task_id, 'status': data['status'], 'refinement': data['refinement']}
 
 
@@ -591,7 +674,7 @@ def delete_task(task_id: str,user=Depends(require_user)):
 
 def _delete_task(task_id, user):
     task = owned_task(task_id,user)
-    if task['status']=='processing' or task.get('refinement', {}).get('status') == 'processing':
+    if task['status'] in {'processing', 'awaiting_review'} or any(task.get(key, {}).get('status') == 'processing' for key in ('refinement', 'viewOperation')):
         raise HTTPException(409,'任务进行中，请先取消再删除')
     output_dir = Path(config.OUTPUT_DIR)
     # 精确文件名白名单，避免误删；只在产物目录内操作。
@@ -629,14 +712,15 @@ def model(task_id: str, version: str | None = None, user=Depends(require_user)):
             raise HTTPException(404, '模型版本文件不存在') from None
         if task is None:
             raise HTTPException(404, '模型版本不存在')
-    return {k:v for k,v in task.items() if k!='owner_id'}
+    return {k:v for k,v in task.items() if k != 'owner_id' and not k.startswith('_')}
 
 
 @app.get('/api/models')
 def models(mode: str | None = None, summary: bool = False, user=Depends(require_user)):
     with storage.connect() as db:
         rows = db.execute('SELECT r.*,s.task_id AS saved FROM reconstructions r LEFT JOIN saved_models s ON s.task_id=r.id AND s.user_id=? WHERE r.owner_id=? ORDER BY r.created DESC',(user['id'],user['id'])).fetchall()
-    items = [{**json.loads(row['data']), 'saved': bool(row['saved'])} for row in rows]
+    items = [{**{k: v for k, v in json.loads(row['data']).items() if not k.startswith('_')},
+              'saved': bool(row['saved'])} for row in rows]
     if mode:
         items = [item for item in items if item.get('mode') == mode]
     if summary:
@@ -667,7 +751,9 @@ def unsave_model(task_id: str,user=Depends(require_user)):
 def file_access(path: str,user=Depends(require_user)):
     """为原生 WebView 和普通浏览器签发短时、单文件访问地址。"""
     clean_path = urlparse(path).path
-    match = re.fullmatch(r'/files/([0-9a-fA-F-]{36})/([^/]+)',clean_path)
+    match = re.fullmatch(
+        r'/files/([0-9a-fA-F-]{36}|[0-9a-fA-F]{32})/([^/]+)', clean_path,
+    )
     if not match: raise HTTPException(422,'文件地址无效')
     task_id,filename = match.groups()
     if filename not in _LEGACY_FILES and not _is_agent_asset(filename):
@@ -705,9 +791,8 @@ def model_file(task_id: str,filename: str,request: Request,ticket: str=''):
 
 _LEGACY_FILES = {'mesh.glb':'.glb', 'heatmap.glb':'.heatmap.glb', 'preview.glb':'.preview.glb', 'image.jpg':'.jpg'}
 _FRONTEND_PAGES = {
-    '', 'library', 'learning', 'auth', 'reconstruction', 'multiview', 'timeline', 'comparison', 'fingerprint',
-    'quality', 'engine-compare', 'ai-explain', 'shape-reconstruction', 'shape-space', 'shape-evolution',
-    'shape-learning', 'shape-lab', 'shape-study',
+    '', 'library', 'learning', 'auth', 'reconstruction', 'multiview', 'timeline', 'fingerprint',
+    'ai-explain', 'shape-reconstruction', 'shape-space', 'shape-learning', 'shape-study',
 }
 
 

@@ -1,11 +1,12 @@
 """Agent 4: evaluate a model and render orthographic diagnostics without a display."""
 import numpy as np
 import trimesh
-from PIL import Image, ImageDraw, ImageOps
-from scipy.ndimage import binary_closing, binary_erosion, distance_transform_edt, gaussian_filter
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+from scipy.ndimage import binary_erosion, gaussian_filter
 
 from .image_purifier import encode_image
 from .providers import ProviderError, vision_completion
+from .raster import CAMERAS, Orthographic, rasterize
 from .quality import mouth_quality, porcelain_checks, quality_report, texture_score
 from .photo_surface import sample_mesh_colors
 from .uncertainty import vertex_uncertainty
@@ -40,119 +41,150 @@ def grade(score):
 _sample_colors = sample_mesh_colors
 
 
-def _surface_samples(parts, budget):
-    points, colors, normals = [], [], []
-    total = sum(part.area for part in parts)
-    for part in parts:
-        count = max(128, round(budget * part.area / total))
-        samples, faces = trimesh.sample.sample_surface(part, count, seed=42)
-        points.append(samples)
-        colors.append(sample_mesh_colors(part, samples, faces))
-        normals.append(part.face_normals[faces])
-    return np.vstack(points), np.vstack(colors), np.vstack(normals)
-
-
-def _project(x, y, distance, normal, colors, size, scale):
-    px = np.rint(x * scale + size / 2).astype(int)
-    py = np.rint(size / 2 - y * scale).astype(int)
-    on_screen = np.flatnonzero((px >= 0) & (px < size) & (py >= 0) & (py < size))
-    order = on_screen[np.argsort(-distance[on_screen], kind='stable')]
-    pixels, nearest = np.unique((py * size + px)[order], return_index=True)
-    samples = order[nearest]
-    light = .65 + .35 * np.clip(normal[samples], 0, 1)
-    image = np.full((size * size, 3), [242, 239, 232], dtype=np.uint8)
-    image[pixels] = (colors[samples] * light[:, None]).clip(0, 255).astype('uint8')
-    image = image.reshape((size, size, 3))
-    mask = np.zeros(size * size, dtype=bool)
-    mask[pixels] = True
-    mask = mask.reshape((size, size))
-    holes = binary_closing(mask) & ~mask
-    if holes.any():
-        nearest = distance_transform_edt(~mask, return_distances=False, return_indices=True)
-        image[holes] = image[tuple(nearest[:, holes])]
-    return Image.fromarray(image)
+def render_camera(parts, camera, *, gray_mode=False):
+    _, part_ids, face_ids, bary = rasterize(parts, camera)
+    image = np.full((camera.size ** 2, 3), [242, 239, 232], dtype=np.uint8)
+    for i, part in enumerate(parts):
+        pixels = np.flatnonzero(part_ids == i)
+        faces = face_ids[pixels]
+        if not len(faces):
+            continue
+        normals = np.einsum('ij,ijk->ik', bary[pixels], part.vertex_normals[part.faces[faces]])
+        if gray_mode:
+            axes, signs = CAMERAS[camera.angle]
+            direction = np.array([-.50, .56, .66]) * signs
+            light = .36 + .72 * np.clip(normals[:, list(axes)] @ direction, 0, 1)
+            colors = np.array([198, 194, 186])
+        else:
+            points = np.einsum('ij,ijk->ik', bary[pixels], part.triangles[faces])
+            light = .76 + .24 * np.clip(camera.facing(normals), 0, 1)
+            colors = sample_mesh_colors(part, points, faces)
+        image[pixels] = (colors * light[:, None]).clip(0, 255)
+    return Image.fromarray(image.reshape((camera.size, camera.size, 3)))
 
 
 def _top_projection(parts, center, size, scale):
-    """Rasterize actual triangles so sparse point samples cannot suggest holes in a cavity."""
-    plane = np.arange(size) + .5
-    depth_buffer = np.full(size * size, -np.inf)
-    face_buffer = np.full(size * size, -1, dtype=int)
-    part_buffer = np.full(size * size, -1, dtype=int)
-    for part_id, part in enumerate(parts):
-        screen = (part.triangles[:, :, [0, 2]] - center) * [scale, -scale] + size / 2
-        for start in range(0, len(screen), 3000):
-            batch = screen[start:start + 3000]
-            low = np.ceil(batch.min(axis=1) - .5).clip(0, size).astype(int)
-            high = np.floor(batch.max(axis=1) - .5).clip(-1, size - 1).astype(int)
-            widths, heights = np.maximum(0, high - low + 1).T
-            count = widths * heights
-            index = np.repeat(np.arange(len(batch)), count)
-            if not len(index):
-                continue
-            offset = np.arange(count.sum()) - np.repeat(np.cumsum(count) - count, count)
-            x = low[index, 0] + offset % widths[index]
-            y = low[index, 1] + offset // widths[index]
-            a, b, c = batch.transpose(1, 0, 2)
-            ab, ac = b - a, c - a
-            determinant = ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]
-            dx, dy = plane[x] - a[index, 0], plane[y] - a[index, 1]
-            divisor = determinant[index]
-            usable = np.abs(divisor) > 1e-10
-            divisor = np.where(usable, divisor, 1)
-            u = (dx * ac[index, 1] - dy * ac[index, 0]) / divisor
-            v = (ab[index, 0] * dy - ab[index, 1] * dx) / divisor
-            hits = usable & (u >= -1e-8) & (v >= -1e-8) & (u + v <= 1 + 1e-8)
-            ids = start + index[hits]
-            pixels = y[hits] * size + x[hits]
-            heights = part.triangles[ids, :, 1]
-            depth = heights[:, 0] + (heights[:, 1] - heights[:, 0]) * u[hits] + (heights[:, 2] - heights[:, 0]) * v[hits]
-            order = np.lexsort((-depth, pixels))
-            distinct, first = np.unique(pixels[order], return_index=True)
-            front = order[first]
-            closer = depth[front] > depth_buffer[distinct]
-            keys = distinct[closer]
-            depth_buffer[keys] = depth[front[closer]]
-            face_buffer[keys] = ids[front[closer]]
-            part_buffer[keys] = part_id
-
-    image = np.full((size * size, 3), [242, 239, 232], dtype=np.uint8)
-    for part_id, part in enumerate(parts):
-        pixels = np.flatnonzero(part_buffer == part_id)
-        if not len(pixels):
-            continue
-        faces = face_buffer[pixels]
-        points = np.column_stack(((plane[pixels % size] - size / 2) / scale + center[0], depth_buffer[pixels],
-                                  (size / 2 - plane[pixels // size]) / scale + center[1]))
-        weights = trimesh.triangles.points_to_barycentric(part.triangles[faces], points)
-        normals = np.einsum('ni,ni->n', weights, part.vertex_normals[part.faces[faces], 1])
-        light = .65 + .35 * np.clip(normals, 0, 1)
-        image[pixels] = (sample_mesh_colors(part, points, faces) * light[:, None]).clip(0, 255).astype('uint8')
-    return Image.fromarray(image.reshape((size, size, 3)))
+    return render_camera(parts, Orthographic('top', np.array([center[0], 0., center[1]]), scale, size))
 
 
-def _render(parts, bounds):
-    """Preserve the four-view grid and supply an independent TOP image."""
-    points, colors, normals = _surface_samples(parts, 500_000)
-    points -= bounds.mean(axis=0)
-    size = 264
-    scale = (size - 24) / np.ptp(bounds, axis=0).max()
-    grid = Image.new('RGB', (size * 2, (size + 22) * 2), '#f2efe8')
+def _bounds(parts):
+    bounds = np.array([part.bounds for part in parts])
+    return np.array([bounds[:, 0].min(axis=0), bounds[:, 1].max(axis=0)])
+
+
+def _render(parts, bounds, size=512, *, gray_mode=False):
+    scale = size * .9375 / np.ptp(bounds, axis=0).max()
+    grid = Image.new('RGB', (size * 3, (size + 22) * 2), '#f2efe8')
     labels = ImageDraw.Draw(grid)
-    for index, (name, x, y, axis, sign) in enumerate((
-        ('FRONT', points[:, 0], points[:, 1], 2, 1),
-        ('RIGHT', -points[:, 2], points[:, 1], 0, 1),
-        ('BACK', -points[:, 0], points[:, 1], 2, -1),
-        ('BOTTOM', points[:, 0], -points[:, 2], 1, -1),
-    )):
-        image = _project(x, y, points[:, axis] * sign, normals[:, axis] * sign, colors, size, scale)
-        offset = (index % 2 * size, index // 2 * (size + 22))
+    for index, angle in enumerate(CAMERAS):
+        image = render_camera(parts, Orthographic(angle, bounds.mean(axis=0), scale, size), gray_mode=gray_mode)
+        offset = (index % 3 * size, index // 3 * (size + 22))
         grid.paste(image, offset)
-        labels.text((offset[0] + 10, offset[1] + size + 3), name, fill='#493d2f')
-    top_size = 384
-    top_scale = (top_size - 28) / np.ptp(bounds, axis=0)[[0, 2]].max()
-    grid.info['topView'] = _top_projection(parts, bounds.mean(axis=0)[[0, 2]], top_size, top_scale)
+        labels.text((offset[0] + 10, offset[1] + size + 3), angle.upper(), fill='#493d2f')
+        grid.info[angle + 'View'] = image
     return grid
+
+
+def render_gray_6view(parts, size=512):
+    return _render(parts, _bounds(parts), size, gray_mode=True)
+
+
+def render_textured_6view(parts, size=512):
+    return _render(parts, _bounds(parts), size)
+
+
+def render_reference_views(parts, size=640):
+    """Project a generated appearance onto transparent, registerable view images."""
+    bounds = _bounds(parts)
+    views = {}
+    for angle in ('left', 'right', 'back', 'top'):
+        camera = Orthographic(angle, bounds.mean(axis=0), size * .92 / np.ptp(bounds, axis=0).max(), size)
+        depth, *_ = rasterize(parts, camera)
+        image = render_camera(parts, camera)
+        image.putalpha(Image.fromarray(np.uint8(np.isfinite(depth)) * 255))
+        views[angle] = encode_image(image, 'PNG')
+    return views
+
+
+REGIONS = {
+    'neck_shoulder': ('front', (.15, .04, .85, .42), '颈肩'),
+    'ear_left': ('front', (.04, .09, .46, .56), '左耳'),
+    'ear_right': ('front', (.54, .09, .96, .56), '右耳'),
+    'belly': ('front', (.15, .30, .85, .74), '器腹'),
+    'foot': ('front', (.12, .76, .88, 1.), '器足'),
+    'mouth_top': ('top', (.26, .26, .74, .74), '口沿与内腔'),
+    'side_right': ('right', (0., 0., 1., 1.), '右视'),
+    'side_left': ('left', (0., 0., 1., 1.), '左视'),
+    'back': ('back', (0., 0., 1., 1.), '背视'),
+}
+
+
+def _local_camera(bounds, angle, crop):
+    axes, signs = CAMERAS[angle]
+    center = bounds.mean(axis=0)
+    extent = np.ptp(bounds, axis=0)
+    l, t, r, b = crop
+    center[axes[0]] += ((l + r) / 2 - .5) * extent[axes[0]] * signs[0]
+    center[axes[1]] += (.5 - (t + b) / 2) * extent[axes[1]] * signs[1]
+    scale = 348 / max(extent[axes[0]] * (r - l), extent[axes[1]] * (b - t), 1e-6)
+    return Orthographic(angle, center, scale, 360)
+
+
+def _local_comparison(original_image, crop, panels, *, source_label):
+    comparison = Image.new('RGB', (384 * (1 + len(panels)), 384), '#f2efe8')
+    draw = ImageDraw.Draw(comparison)
+    if original_image is not None:
+        source = original_image.convert('RGBA')
+        source = source.crop(source.getchannel('A').getbbox())
+        source = source.crop(tuple(round(value * length) for value, length in zip(crop, source.size * 2)))
+        reference = ImageOps.contain(source, (348, 348), Image.Resampling.LANCZOS)
+        comparison.paste(reference, ((384 - reference.width) // 2, (360 - reference.height) // 2), reference)
+    draw.text((12, 366), source_label if original_image is not None else 'NO REFERENCE', fill='#493d2f')
+    for index, (label, image) in enumerate(panels, 1):
+        comparison.paste(image, (384 * index + 12, 0))
+        draw.text((384 * index + 12, 366), label, fill='#493d2f')
+    return comparison
+
+
+def render_closeup(parts, region, original_image, *, gray_mode=False, bbox=None, source_label='ORIGINAL'):
+    angle, crop, _ = REGIONS[region]
+    crop = bbox or crop
+    camera = _local_camera(_bounds(parts), angle, crop)
+    model = render_camera(parts, camera, gray_mode=gray_mode)
+    return _local_comparison(original_image, crop, [('MODEL', model)], source_label=source_label)
+
+
+def render_ab_triplet(parts_before, parts_after, region, original_image, *, gray_mode=False, bbox=None,
+                      source_label='ORIGINAL'):
+    angle, crop, _ = REGIONS[region]
+    crop = bbox or crop
+    camera = _local_camera(_bounds(parts_before), angle, crop)
+    images = [(label, render_camera(parts, camera, gray_mode=gray_mode))
+              for label, parts in (('BEFORE', parts_before), ('AFTER', parts_after))]
+    return _local_comparison(original_image, crop, images, source_label=source_label)
+
+
+def mouth_sections(before, after):
+    """Two unshaded, identically scaled cuts through the centre of the model."""
+    result = Image.new('RGB', (1152, 228), '#f2efe8')
+    draw = ImageDraw.Draw(result)
+    draw.text((18, 92), 'MESH SECTION  /  X-Y', fill='#493d2f')
+    draw.text((18, 116), 'Same scale  /  center plane', fill='#493d2f')
+    height = before.extents[1]
+    center = before.bounds.mean(axis=0)
+    top = before.bounds[1, 1]
+    scale = min(338 / before.extents[0], 178 / (.40 * height))
+    for i, (mesh, label) in enumerate(((before, 'BEFORE'), (after, 'AFTER')), 1):
+        origin = 384 * i
+        panel = Image.new('RGB', (384, 202), '#faf9f6')
+        pen = ImageDraw.Draw(panel)
+        segments = trimesh.intersections.mesh_plane(mesh, [0, 0, 1], center)[:, :, :2]
+        pixels = (segments - [center[0], top]) * [scale, -scale] + [192, 12]
+        for line in pixels:
+            pen.line(tuple(line.ravel()), width=3, fill='#275c58')
+        result.paste(panel, (origin, 0))
+        draw.text((origin + 12, 207), label + '  /  SECTION', fill='#493d2f')
+    return result
 
 
 def render_mouth_closeup(parts, mouth, size=640):
@@ -218,7 +250,7 @@ def upload_finish_checks(mesh, parts, surface, grid):
                 if jump > 25:
                     defects.append('耳根邻面颜色跳变明显，检查侧面的黑缝和贴图断带')
     if dense_sides:
-        side = np.asarray(grid)[:264, 264:528].astype(np.float32)
+        side = np.asarray(grid.info['rightView'].resize((264, 264))).astype(np.float32)
         mask = binary_erosion(np.any(side != [242, 239, 232], axis=2), iterations=5)
         chroma = side - side.mean(axis=2, keepdims=True)
         layer = gaussian_filter(chroma, (.65, .65, 0))
@@ -235,15 +267,16 @@ def upload_finish_checks(mesh, parts, surface, grid):
     return measurements, defects
 
 
-def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, allow_redraw):
+def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, allow_redraw, views=None, metadata=None,
+           gray_mode=False):
     mesh, evidence, parts, quality, checks = evaluate_geometry(scene, evidence_surface, diagnosis, engine)
     measurements, defects, actions, critical = checks
     mouth_metrics, mouth_defects, mouth_actions = mouth_quality(mesh, parts, diagnosis)
     measurements.update(mouth_metrics)
     defects.extend(mouth_defects)
     actions.update(mouth_actions)
-    grid = _render(parts, mesh.bounds)
-    if engine == 'hunyuan' and evidence_surface is not None:
+    grid = render_gray_6view(parts) if gray_mode else _render(parts, mesh.bounds)
+    if not gray_mode and engine == 'hunyuan' and evidence_surface is not None:
         finish_metrics, finish_defects = upload_finish_checks(mesh, parts, evidence_surface, grid)
         measurements.update(finish_metrics)
         defects.extend(finish_defects)
@@ -259,23 +292,8 @@ def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, 
     note = '离线或视觉服务不可用，当前使用几何评分'
     redraw = None
     if use_vision:
-        if top := grid.info.get('topView'):
-            with_top = Image.new('RGB', (grid.width + top.width, grid.height), '#f2efe8')
-            with_top.paste(grid, (0, 0))
-            with_top.paste(top, (grid.width, 0))
-            ImageDraw.Draw(with_top).text((grid.width + 10, top.height + 6), 'TOP', fill='#493d2f')
-            grid_for_vision = with_top
-        else:
-            grid_for_vision = grid
-        comparison = grid_for_vision
-        reference = '图中按标签显示正、右、背、底四个模型渲染。未配原照片，只评估模型本身。'
-        if original is not None:
-            photograph = ImageOps.contain(original, (400, grid.height))
-            comparison = Image.new('RGB', (400 + grid_for_vision.width, grid_for_vision.height + 20), '#f2efe8')
-            comparison.paste(photograph, ((400 - photograph.width) // 2, (grid.height - photograph.height) // 2))
-            comparison.paste(grid_for_vision, (400, 0))
-            ImageDraw.Draw(comparison).text((12, grid.height + 2), 'ORIGINAL', fill='#493d2f')
-            reference = '左侧为原始照片，右侧依标签依次为正、右、背、底四个模型渲染。请对照原照可见轮廓和纹饰。'
+        comparison = reference_grid(grid, original, views or {}, metadata or {})
+        reference = '对照标签核查六个模型视角。若提供原照，请核对可见轮廓和纹饰。'
         flat_prior = ''
         if diagnosis.get('flatProfile') is True:
             target = diagnosis.get('depthRatio') or .33
@@ -289,7 +307,7 @@ def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, 
 检查器足底座、耳部是否粘连、侧视厚薄及纹理接缝。TOP 俯视图检查瓶口是否有盖、敞口是否被封死以及内腔是否出现放射状纹样。
 {flat_prior}
 {reflection_prior}
-侧背面无真实对照，仅评价一致性和明显伪影。评分为 0 到 100 的整数：90 表示整体自然、细节较完整，
+带 PHOTO 标签的视角有实拍依据。对 AI 参考和没有实拍的区域仅评价一致性和明显伪影。评分为 0 到 100 的整数，90 表示整体自然、细节较完整，
 70 表示器型清楚但有局部缺陷，40 表示大块结构或整体比例错误，0 仅用于右侧未显示可辨认的模型。
 轻微纹理接缝与大型结构缺失分开处理。只返回 JSON：
 score（0-100 数字）、defects（简短中文字符串数组）、critical（明显粘连/缺损时 true）、
@@ -309,7 +327,7 @@ repair（仅当侧面、双耳、纹理确需生成修复时填写中文重绘�
                 repair = data.get('repair')
                 if allow_redraw and isinstance(repair, str) and repair.strip():
                     redraw = repair.strip()[:300]
-                note = '几何 50% · 视觉 50%，侧背面仅评价一致性'
+                note = '几何 50% · 视觉 50%，未实拍区域仅评价一致性'
             else:
                 note = '视觉服务返回的分数无效，本版采用几何评分'
         except ProviderError:
@@ -324,10 +342,36 @@ repair（仅当侧面、双耳、纹理确需生成修复时填写中文重绘�
     return assessment, quality, grid, mesh, evidence
 
 
+def reference_grid(grid, original, views, metadata):
+    from .image_purifier import open_reference
+
+    references = []
+    for angle in ('right', 'left', 'back', 'top'):
+        meta = metadata.get(angle, {})
+        if angle in views and meta.get('role') != 'exclude':
+            label = f'{angle.upper()} PHOTO' if meta.get('source') == 'real_photo' else f'AI {angle.upper()}'
+            references.append((label, open_reference(views[angle])))
+    return evidence_grid(grid, original, extra_references=references)
+
+
+def evidence_grid(grid, original=None, side=None, top=None, *, top_real=False, extra_references=()):
+    references = [('ORIGINAL', original), ('SIDE PHOTO', side), ('TOP PHOTO' if top_real else 'AI TOP', top)]
+    references.extend(extra_references)
+    references = [(label, image) for label, image in references if image is not None]
+    if not references:
+        return grid
+    size = min(512, grid.width // max(1, len(references)))
+    result = Image.new('RGB', (grid.width, grid.height + size + 22), '#f2efe8')
+    result.paste(grid, (0, 0))
+    draw = ImageDraw.Draw(result)
+    for index, (label, image) in enumerate(references):
+        photo = ImageOps.contain(image.convert('RGB'), (size, size))
+        result.paste(photo, (index * size + (size - photo.width) // 2, grid.height + (size - photo.height) // 2))
+        draw.text((index * size + 10, grid.height + size + 3), label, fill='#493d2f')
+    return result
+
+
 def _visible_render(grid):
-    """Count rendered object pixels, excluding the view captions."""
-    size = grid.width // 2
-    stride = grid.height // 2
     pixels = np.asarray(grid, dtype=np.int16)
     visible = np.max(np.abs(pixels - [242, 239, 232]), axis=2) > 8
-    return any(visible[y:y + size, x:x + size].sum() > 100 for y in (0, stride) for x in (0, size))
+    return bool(visible.sum() > 100)

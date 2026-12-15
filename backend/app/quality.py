@@ -470,7 +470,10 @@ def mouth_quality(mesh, parts, diagnosis):
     if profile.state == 'sealed':
         expected_open = 'open' in (diagnosis.get('mouthMode'), diagnosis.get('mouthObservation')) or re.search(r'瓶|壶|杯|碗', diagnosis.get('type') or '')
         if expected_open:
-            return measurements, ['应开口器物的顶部检出封口，建议检查俯视图'], {'mouth': .75} if mesh.is_watertight else {}
+            evidence = diagnosis.get('mouthEvidence') in ('front', 'real_top') or diagnosis.get('mouthMode') == 'open'
+            # open_mouth checks closure again after removing zero-area faces on a copy.
+            allow = diagnosis.get('condition') != 'damaged' and (mesh.is_watertight or evidence)
+            return measurements, ['应开口器物的顶部检出封口，建议检查俯视图'], {'mouth': .75} if allow else {}
         return measurements, ['顶部疑似封口，请先确认器物是否有盖'], {}
 
     chroma, weights = [], []

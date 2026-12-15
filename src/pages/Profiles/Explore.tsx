@@ -1,12 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { explainProfiles, getEvolution, getProfile } from "../../api/profiles";
+import { explainProfiles, getProfile } from "../../api/profiles";
 import { PorcelainViewer } from "../../components/PorcelainViewer";
 import type {
   CatalogueItem,
-  EvolutionGroup,
   Explanation,
-  Metric,
   ProfileResult,
   SearchResult,
 } from "../../api/profiles";
@@ -15,8 +13,6 @@ import {
   ItemSource,
   LoadMessage,
   MeasurementList,
-  metricKeys,
-  metrics,
   ProfilePage,
   ProfilePlot,
   ResultLinks,
@@ -47,10 +43,10 @@ export function ProfileHome() {
             千年器形。
           </h1>
           <p>
-            上传一张瓷器照片，还原带真实釉质光影的三维模型、标准剖面与器身比例，顺着图谱对比不同朝代的肩线、腹径与圈足变化。
+            上传瓷器正面照片，观察三维模型的釉质、纹饰与形制。可补充实拍侧面，也可查看 AI 补全的其他视角。
           </p>
           <div className="profile-actions">
-            <Link className="primary" to="/shape-reconstruction">
+            <Link className="primary" to="/reconstruction">
               开始三维重建
             </Link>
             <Link to="/shape-space">逛逛器型图谱</Link>
@@ -80,19 +76,17 @@ export function ProfileHome() {
         </figure>
       </section>
       <div className="profile-home-links">
-        <Link to="/shape-reconstruction">
-          <h2>三维重建与量测</h2>
-          <p>上传正侧视照片，生成瓷釉三维模型、器身尺寸与可导出的剖面线图。</p>
+        <Link to="/reconstruction">
+          <h2>AI 三维重建</h2>
+          <p>上传照片生成瓷器模型，旋转查看器身与釉面细节，并使用自然语言精修。</p>
           <span>
             三维重建 <b aria-hidden="true">↗</b>
           </span>
         </Link>
-        <Link to="/shape-evolution">
-          <h2>双器剖面与演化</h2>
-          <p>把两件器物的剖面叠在一起，直观对比口沿、腹部与圈足的演变。</p>
-          <span>
-            演化对比 <b aria-hidden="true">↗</b>
-          </span>
+        <Link to="/library">
+          <h2>文物库</h2>
+          <p>浏览馆藏照片、三维模型和器物资料。</p>
+          <span>查看馆藏 <b aria-hidden="true">↗</b></span>
         </Link>
         <Link to="/shape-learning">
           <h2>交互式读形练习</h2>
@@ -234,12 +228,9 @@ function CatalogueDetail({ id }: { id: string }) {
         traces={[{ name: "馆藏外剖面", points: profile.outerProfile }]}
       />
       <div className="profile-actions">
-        <Link to={`/shape-evolution?left=${encodeURIComponent(item.id)}`}>
-          带入双器对比
-        </Link>
         {item.imageUrl && (
           <Link
-            to={`/shape-reconstruction?artifact=${encodeURIComponent(item.id)}`}
+            to={`/reconstruction?artifact=${encodeURIComponent(item.id)}`}
           >
             用这件照片试一次三维重建
           </Link>
@@ -473,298 +464,6 @@ export function ShapeSpace() {
             <p className="profile-message">调整筛选以查看器物。</p>
           )}
         </div>
-      )}
-    </ProfilePage>
-  );
-}
-
-function EvolutionChart({
-  group,
-  metric,
-}: {
-  group: EvolutionGroup;
-  metric: Metric;
-}) {
-  const points = group.series.map((item) => ({
-    ...item,
-    value: item.metrics[metric],
-  }));
-  const values = points.flatMap(({ value }) =>
-    value ? [value.mean, ...(value.interval ?? [])] : [],
-  );
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  const span = Math.max(0.05, high - low);
-  const project = (value: number) => 206 - ((value - low) / span) * 158;
-  const plotted = points.flatMap((point, index) =>
-    point.value ? [{ index, ...point, value: point.value }] : [],
-  );
-  return (
-    <figure className="profile-plot evolution-chart">
-      <svg
-        viewBox="0 0 600 260"
-        role="img"
-        aria-label={`${group.category}历代样本${metrics[metric]}趋势及置信区间`}
-      >
-        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => (
-          <g key={ratio}>
-            <line
-              x1="64"
-              x2="554"
-              y1={project(low + ratio * span)}
-              y2={project(low + ratio * span)}
-              stroke="#dfdbcf"
-            />
-            <text
-              x="12"
-              y={project(low + ratio * span) + 4}
-              fontSize="12"
-              fill="#596b62"
-            >
-              {showMetric(low + ratio * span, metric)}
-            </text>
-          </g>
-        ))}
-        <polyline
-          points={plotted
-            .map(
-              ({ index, value }) =>
-                `${82 + index * 106},${project(value.mean)}`,
-            )
-            .join(" ")}
-          fill="none"
-          stroke="#54847a"
-          strokeDasharray="5 4"
-        />
-        {plotted.map(({ index, value, dynasty, n }) => {
-          const x = 82 + index * 106;
-          return (
-            <g key={dynasty}>
-              {value.interval && (
-                <path
-                  d={`M${x - 5} ${project(value.interval[0])}h10m-5 0V${project(value.interval[1])}m-5 0h10`}
-                  stroke="#75948a"
-                  fill="none"
-                />
-              )}
-              <circle
-                cx={x}
-                cy={project(value.mean)}
-                r="6"
-                fill={dynastyColor[dynasty]}
-              >
-                <title>
-                  {dynasty} · {showMetric(value.mean, metric)} · {n} 件
-                </title>
-              </circle>
-            </g>
-          );
-        })}
-        {points.map(({ dynasty, n }, index) => (
-          <text
-            key={dynasty}
-            x={82 + index * 106}
-            y="239"
-            textAnchor="middle"
-            fill="#536761"
-            fontSize="13"
-          >
-            {dynasty}（{n}）
-          </text>
-        ))}
-      </svg>
-      <figcaption>
-        圆点为样本均值，误差棒为 95% 置信区间。括号内为样本件数。
-      </figcaption>
-    </figure>
-  );
-}
-
-function loadPair(left: string, right: string, latest: ProfileResult | null) {
-  return Promise.all([
-    left === "upload" && latest ? Promise.resolve(latest) : getProfile(left),
-    getProfile(right),
-  ]);
-}
-
-export function ShapeEvolution() {
-  const data = useCatalogue();
-  const evolution = useProfileData(getEvolution);
-  const { latest } = useLatestProfile();
-  const [url, setUrl] = useSearchParams();
-  const [category, setCategory] = useState("罐");
-  const [metric, setMetric] = useState<Metric>("heightBellyRatio");
-  const [physical, setPhysical] = useState(false);
-  const entries = data.value?.items ?? [];
-  const left = url.get("left") ?? entries[0]?.id ?? "";
-  const right =
-    url.get("right") ?? entries.find((item) => item.id !== left)?.id ?? "";
-  const canCompare = !!left && !!right;
-  const pair = useProfileData(
-    () => (canCompare ? loadPair(left, right, latest) : Promise.resolve(null)),
-    `${left}|${right}`,
-  );
-  const stat =
-    evolution.value?.groups.find((group) => group.category === category) ??
-    evolution.value?.groups[0];
-  const absolute =
-    pair.value?.every((item) => item.profile.unit === "mm") ?? false;
-  const traces = useMemo(
-    () =>
-      pair.value?.map((item, index) => ({
-        name: `${index ? "右" : "左"} · ${item.item?.name ?? "本次重建"}`,
-        points: item.profile.outerProfile,
-      })) ?? [],
-    [pair.value],
-  );
-  return (
-    <ProfilePage
-      title="演化对比"
-      description="查看同类馆藏在不同朝代的器型走势，并将任意两件器物的剖面叠在一起比较。"
-    >
-      <section className="profile-card">
-        <div className="profile-section-heading">
-          <h2>馆藏样本的朝代分布</h2>
-          {stat && (
-            <div className="profile-filter">
-              <label>
-                器类
-                <select
-                  value={stat.category}
-                  onChange={(e) => setCategory(e.target.value)}
-                >
-                  {evolution.value!.groups.map((group) => (
-                    <option key={group.category}>{group.category}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                指标
-                <select
-                  value={metric}
-                  onChange={(e) => setMetric(e.target.value as Metric)}
-                >
-                  {metricKeys.map((key) => (
-                    <option key={key} value={key}>
-                      {metrics[key]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-        </div>
-        {stat ? (
-          <>
-            <EvolutionChart group={stat} metric={metric} />
-            <p className="profile-help">
-              开放馆藏存在收录偏差，图表描述这批样本。小样本时期宜结合单件档案解读。
-            </p>
-          </>
-        ) : (
-          <LoadMessage error={evolution.error} retry={evolution.retry} />
-        )}
-      </section>
-      <section className="profile-card">
-        <div className="profile-section-heading">
-          <h2>双器剖面叠加</h2>
-          {absolute && (
-            <button
-              type="button"
-              className="profile-toggle"
-              onClick={() => setPhysical(!physical)}
-            >
-              {physical ? "切换统一器高" : "切换毫米尺度"}
-            </button>
-          )}
-        </div>
-        {!data.value ? (
-          <LoadMessage error={data.error} retry={data.retry} />
-        ) : (
-          <div className="profile-filter">
-            <label>
-              左件
-              <select
-                value={left}
-                onChange={(e) =>
-                  setUrl({ left: e.target.value, right }, { replace: true })
-                }
-              >
-                {latest && <option value="upload">本次上传重建</option>}
-                {entries.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              右件
-              <select
-                value={right}
-                onChange={(e) =>
-                  setUrl({ left, right: e.target.value }, { replace: true })
-                }
-              >
-                {entries.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-        {pair.error && <LoadMessage error={pair.error} retry={pair.retry} />}
-        {pair.value && (
-          <>
-            <ProfilePlot traces={traces} physical={absolute && physical} />
-            <div className="profile-difference">
-              {metricKeys.map((key) => {
-                const a = pair.value![0].profile.measurements[key]?.value ?? 0;
-                const b = pair.value![1].profile.measurements[key]?.value ?? 0;
-                const delta = a - b;
-                return (
-                  <div key={key}>
-                    <span>{metrics[key]}</span>
-                    <meter
-                      min={0}
-                      max={key === "heightBellyRatio" ? 2 : 1}
-                      value={Math.min(
-                        Math.abs(delta),
-                        key === "heightBellyRatio" ? 2 : 1,
-                      )}
-                    />
-                    <span>
-                      {showMetric(a, key)} / {showMetric(b, key)} · 左减右{" "}
-                      {delta > 0 ? "+" : ""}
-                      {showMetric(delta, key)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="profile-actions">
-              {pair.value.map(
-                (result, index) =>
-                  result.item && (
-                    <Link
-                      key={index}
-                      to={`/shape-space?item=${encodeURIComponent(result.item.id)}`}
-                    >
-                      {index === 0 ? "左" : "右"}件档案
-                    </Link>
-                  ),
-              )}
-            </div>
-          </>
-        )}
-      </section>
-      {canCompare && left !== "upload" && (
-        <section className="profile-card">
-          <h2>AI 形制解读</h2>
-          <ShapeExplanation key={`${left}|${right}`} ids={[left, right]} />
-        </section>
       )}
     </ProfilePage>
   );

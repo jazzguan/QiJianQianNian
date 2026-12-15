@@ -329,7 +329,7 @@ def regularize_round_vessel(scene, sections, strength=.46):
     return trimesh.Scene(parts)
 
 
-def refine_scene(scene, actions, *, diagnosis=None):
+def refine_scene(scene, actions, *, diagnosis=None, preserve_pbr=False):
     mouth_action = actions.get('mouth')
     cavity_action = actions.get('cavity')
     if mouth_action or cavity_action:
@@ -342,6 +342,10 @@ def refine_scene(scene, actions, *, diagnosis=None):
             profile = inspect_mouth(welded_geometry(geometry_parts(scene)), diagnosis)
             if profile is None or profile.state != 'open':
                 raise ValueError('未检测到已敞开的器口内腔，请先核查器口状态')
+        if preserve_pbr:
+            if not mouth_action:
+                raise ValueError('云端内腔清理需要局部开腔或深化操作')
+            return scene
         return glaze_cavity(scene, profile)
     # Bake graph transforms into copies so every primitive is edited in the same frame.
     parts = [part for part in scene.dump() if isinstance(part, trimesh.Trimesh) and len(part.faces)]
@@ -365,7 +369,7 @@ def refine_scene(scene, actions, *, diagnosis=None):
         _, indices = cKDTree(result).query(mirrored)
         target = result[indices] * [-1, 1, 1]
         result += (target - result) * (.5 * strength)
-    if strength := actions.get('radial'):
+    if strength := (actions.get('shoulder') or actions.get('radial')):
         radius = np.linalg.norm(result[:, (0, 2)], axis=1)
         live = radius > max(radius.max() * .08, .01)
         rings = np.linspace(0, 1, 49)
@@ -379,6 +383,9 @@ def refine_scene(scene, actions, *, diagnosis=None):
         if len(levels) >= 2:
             target = np.interp(relative, levels, median)
             ratio = np.clip(target[live] / radius[live], .7, 1.3)
+            if actions.get('shoulder'):
+                region = relative[live]
+                strength = strength * _smoothstep((region - .53) / .12) * _smoothstep((.94 - region) / .13)
             result[live, 0] *= 1 + strength * (ratio - 1)
             result[live, 2] *= 1 + strength * (ratio - 1)
     if amount := actions.get('rim'):
@@ -416,3 +423,24 @@ def refine_scene(scene, actions, *, diagnosis=None):
             part.remove_unreferenced_vertices()
             offset = end
     return normalize_scene(trimesh.Scene([part for part in parts if len(part.faces)]))
+
+
+def apply_geometry_tool(scene, action, value, diagnosis, *, preserve_pbr=False):
+    mapped = {'open_mouth': 'mouth', 'deepen_cavity': 'mouth', 'round_shoulder': 'shoulder',
+              'adjust_depth': 'depth', 'trim_foot': 'floor', 'symmetry': 'symmetry'}
+    if action != 'thin_rim':
+        return refine_scene(scene, {mapped[action]: value}, diagnosis=diagnosis, preserve_pbr=preserve_pbr)
+    parts = geometry_parts(scene)
+    mesh = welded_geometry(parts)
+    opening = inspect_mouth(mesh, diagnosis)
+    if opening is None or opening.state != 'open':
+        raise ValueError('需先确认敞口才能减薄口沿')
+    for part in parts:
+        points = part.vertices.copy()
+        radial = points[:, [0, 2]] - opening.center
+        distance = np.linalg.norm(radial / opening.outer, axis=1)
+        height_weight = np.clip(1. - abs(points[:, 1] - opening.rim) / (opening.height * .035), 0, 1)
+        inner_weight = np.clip((.97 - distance) / .15, 0, 1) * np.clip((distance - .50) / .16, 0, 1)
+        points[:, [0, 2]] += radial * (value * height_weight * inner_weight)[:, None]
+        part.vertices = points
+    return trimesh.Scene(parts)

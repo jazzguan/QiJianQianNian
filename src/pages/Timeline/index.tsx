@@ -191,12 +191,6 @@ export default function TimelinePage() {
               <p className="text-sm">
                 {item.dynastyName}代「{item.name}」：{item.summary}
               </p>
-              <Link
-                className="btn-ghost"
-                to={"/comparison?left=" + previous.id + "&right=" + item.id}
-              >
-                比较形态与馆藏工艺
-              </Link>
             </div>
           )}
         </>

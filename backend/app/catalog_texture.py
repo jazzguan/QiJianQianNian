@@ -70,7 +70,8 @@ def _row_extents(surface, spec):
 
 def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
                         side_slope=.0075, side_bounds=None, side_limit=.96,
-                        detail_photo=None, angular_width=None, broad_sides=False, dense_sides=False):
+                        detail_photo=None, angular_width=None, broad_sides=False, dense_sides=False,
+                        repeat_sides=True):
     pixels = np.asarray(detail_photo if detail_photo is not None else surface.atlas, dtype=np.float32)
     photo_height, photo_width = surface.mask.shape
     left, right = _row_extents(surface, spec)
@@ -104,6 +105,8 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
 
     angles = np.linspace(0, 360, angular_width or size)
     atlas = sample(np.sin(np.radians(angles)))
+    if not repeat_sides:
+        return Image.fromarray(np.clip(np.rint(atlas), 0, 255).astype(np.uint8))
     side_center, side_radius = center, radius
     if side_bounds is not None:
         inner_left, inner_right = [np.interp(row, np.arange(photo_height), edge)[:, None]

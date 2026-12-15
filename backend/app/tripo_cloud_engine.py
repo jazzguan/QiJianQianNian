@@ -34,15 +34,15 @@ def reconstruct(image_bytes, progress, *, views=None):
             progress('上传 Tripo 参考图', 20)
             front = upload(image_bytes)
             body = {'model': os.getenv('QJQN_TRIPO_CLOUD_MODEL', 'v3.1-20260211'),
-                    'texture': True, 'pbr': True,
+                    'texture': True, 'pbr': True, 'orientation': 'align_image',
                     'face_limit': int(os.getenv('QJQN_TRIPO_FACE_LIMIT', '100000'))}
             if views:
                 path = 'multiview-to-model'
-                body['inputs'] = [{'front': front}, *({view: upload(image)} for view, image in views.items())]
+                body['inputs'] = [front, *(upload(views[angle]) if angle in views else ''
+                                          for angle in ('left', 'back', 'right'))]
             else:
                 path = 'image-to-model'
                 body['input'] = front
-                body['orientation'] = 'align_image'
             job = data(client.post(f'{API}/generation/{path}', headers=headers, json=body))['task_id']
 
             def query():
@@ -51,6 +51,9 @@ def reconstruct(image_bytes, progress, *, views=None):
 
             output = wait_for_job(query, progress, pending={'queued', 'running', 'unknown'}, success='success')
             progress('下载 Tripo PBR 模型', 75)
-            return download_glb(client, output['model_url'], ('tripo3d.ai', 'tripo3d.com'))
+            url = output.get('pbr_model') or output.get('model_url')
+            if isinstance(url, dict):
+                url = url.get('url')
+            return download_glb(client, url, ('tripo3d.ai', 'tripo3d.com'), require_pbr=True)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise request_error(NAME, exc) from None

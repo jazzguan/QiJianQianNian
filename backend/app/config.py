@@ -17,6 +17,9 @@ HUNYUAN_SUBFOLDER = "hunyuan3d-dit-v2-mini"
 # 形状推理参数（8GB 显存实测可跑）
 HUNYUAN_STEPS = int(os.environ.get("HUNYUAN_STEPS", "30"))
 HUNYUAN_OCTREE = int(os.environ.get("HUNYUAN_OCTREE", "320"))
+HUNYUAN_HIGH_OCTREE = 640
+HIGH_TARGET_FACES = 1_000_000
+HIGH_TEXTURE_HEIGHT = 2048
 
 # 生成产物目录
 OUTPUT_DIR = os.environ.get("QJQN_OUTPUT_DIR", os.path.join(BASE_DIR, "outputs"))

@@ -357,9 +357,6 @@ export default function Multiview() {
             >
               下载完整GLB
             </a>
-            <Link to="/comparison" className="btn-ghost">
-              形态对比
-            </Link>
             {confirmDelete ? (
               <>
                 <button
