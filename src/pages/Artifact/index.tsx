@@ -63,7 +63,7 @@ export default function Artifact() {
             className="panel h-80 overflow-hidden sm:h-96"
             style={{ backgroundImage: "radial-gradient(ellipse at 45% 32%, #fffdf8, #ece5d9)" }}
           >
-            <PorcelainViewer
+            <PorcelainViewer showcase
               shape={item.shape}
               glaze={item.glaze}
               modelUrl={item.modelUrl}

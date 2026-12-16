@@ -42,8 +42,8 @@ export const PainGlass: React.FC = () => {
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center'}}>
         <div style={{position: 'relative', width: 620, height: 760}}>
           <Img
-            src={staticFile('photos/hero-meiping.jpg')}
-            style={{width: '100%', height: '100%', objectFit: 'cover', borderRadius: 6, filter: 'brightness(0.85)'}}
+            src={staticFile('photos/hero-meiping-clean.jpg')}
+            style={{width: '100%', height: '100%', objectFit: 'contain', borderRadius: 6, filter: 'brightness(0.92)'}}
           />
           {/* 玻璃反光斜纹 */}
           <div

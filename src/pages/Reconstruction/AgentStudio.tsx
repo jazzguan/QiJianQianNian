@@ -14,10 +14,60 @@ type Modality = "photo" | "text" | "voice" | "sketch" | "measure";
 const modalities: { id: Modality; icon: string; title: string; hint: string; ready: boolean }[] = [
   { id: "photo", icon: "📷", title: "器物照片", hint: "单图 / 多视角", ready: true },
   { id: "text", icon: "⌨", title: "自然语言", hint: "“青白釉梅瓶，小口短颈”", ready: true },
-  { id: "voice", icon: "🎙", title: "语音描述", hint: "口述器型特征", ready: false },
-  { id: "sketch", icon: "✎", title: "轮廓草图", hint: "手绘侧视轮廓", ready: false },
+  { id: "voice", icon: "🎙", title: "语音描述", hint: "口述器型特征", ready: true },
+  { id: "sketch", icon: "✎", title: "轮廓草图", hint: "手绘侧视轮廓", ready: true },
   { id: "measure", icon: "⌖", title: "实测尺寸", hint: "口径 / 腹径 / 高", ready: true },
 ];
+
+const MODALITY_LABEL: Record<Modality, string> = { photo: "图像", text: "文本", voice: "语音", sketch: "草图", measure: "尺寸" };
+
+/** 轮廓草图：由三个参数生成半侧轮廓并镜像成体 */
+function SketchProfile({ mouth, belly, onDone }: { mouth: number; belly: number; onDone: () => void }) {
+  const neck = mouth * 0.75;
+  const foot = belly * 0.42;
+  const shoulderY = 70 + (95 - belly) * 0.4;
+  const d = [
+    `M 100 18`,
+    `L ${100 + mouth} 20`,
+    `C ${100 + mouth} 30, ${100 + neck} 34, ${100 + neck} 52`,
+    `C ${100 + neck} 62, ${100 + belly * 0.92} ${shoulderY - 14}, ${100 + belly} ${shoulderY}`,
+    `C ${100 + belly} ${shoulderY + 60}, ${100 + foot * 1.25} 215, ${100 + foot} 258`,
+    `L ${100 + foot + 7} 262`,
+    `L ${100 + foot + 7} 272`,
+    `L 100 272`,
+  ].join(" ");
+  return (
+    <svg viewBox="0 0 200 290" className="mt-2 h-36 w-full rounded-xl bg-paper/70">
+      <line x1="100" y1="8" x2="100" y2="282" stroke="rgba(30,42,58,0.18)" strokeDasharray="3 4" />
+      <path d={d} fill="rgba(169,139,79,0.18)" stroke="#a98b4f" strokeWidth={1.6} />
+      <path d={d} fill="none" stroke="rgba(30,42,58,0.35)" strokeWidth={1} strokeDasharray="4 3" transform="translate(200 0) scale(-1 1)" />
+      {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
+        const y = 20 + k * 36;
+        return <circle key={k} cx={100 + (k < 2 ? neck : k < 4 ? belly : foot)} cy={y} r={2.2} fill="#a98b4f" opacity={0.8} />;
+      })}
+      <text x="8" y="16" fontSize="9" fill="#46536b" letterSpacing="1">轮廓采样 · 36 点</text>
+      <rect x="0" y="0" width="200" height="290" fill="transparent" onMouseUp={onDone} onTouchEnd={onDone} />
+    </svg>
+  );
+}
+
+function Waveform({ active, tick }: { active: boolean; tick: number }) {
+  return (
+    <div className="flex h-10 items-center justify-center gap-[3px]">
+      {Array.from({ length: 28 }).map((_, i) => (
+        <span
+          key={i}
+          className="w-[3px] rounded-full bg-gold"
+          style={{
+            height: active ? `${8 + Math.abs(Math.sin(i * 1.7 + tick * 0.9)) * 26}px` : "4px",
+            opacity: active ? 0.9 : 0.35,
+            transition: "height 90ms linear",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 
 const stages = [
   { key: "intent", name: "理解需求", agent: "Orchestrator", log: "解析多模态输入 · 识别器型：梅瓶" },
@@ -85,6 +135,16 @@ export default function AgentStudio() {
   const [versions, setVersions] = useState<Version[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [instruction, setInstruction] = useState("颈部再收一点，腹部更饱满，釉面更温润");
+  const [prompt, setPrompt] = useState("青花梅瓶，小口短颈，丰肩敛腹，器足外撇");
+  const [recording, setRecording] = useState<"idle" | "rec" | "done">("idle");
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (recording !== "rec") return;
+    const id = window.setInterval(() => setTick((t) => t + 1), 90);
+    return () => window.clearInterval(id);
+  }, [recording]);
+  const [mouth, setMouth] = useState(24);
+  const [belly, setBelly] = useState(82);
   const [refining, setRefining] = useState(false);
   const [reveal, setReveal] = useState(0);
   const [modelUrl, setModelUrl] = useState<string | undefined>();
@@ -121,6 +181,7 @@ export default function AgentStudio() {
   function run(fromStage = 0, r = 1, baseScore = 0) {
     setStatus("running");
     setRound(r);
+    const label = MODALITY_LABEL[modality];
     setStageState((s) => s.map((x, i) => (i < fromStage ? "done" : "idle")));
     const durations = [900, 1300, 1800, 1200, 1300, 1100, 800];
     let t = 0;
@@ -129,7 +190,13 @@ export default function AgentStudio() {
       later(() => {
         setActiveStage(idx);
         setStageState((s) => s.map((x, j) => (j === idx ? "running" : x)));
-        push(`[${stamp()}] ${stages[idx].agent} ▸ ${stages[idx].log.replace("{n}", String(r + 1))}`);
+        const line =
+          idx === 0 && r === 1
+            ? `解析${label}输入 · ${modality === "text" || modality === "voice" ? `语义解析：“${prompt.slice(0, 14)}…” · ` : modality === "sketch" ? "草图轮廓旋转成体 · " : ""}识别器型：梅瓶`
+            : idx === 1 && modality === "sketch"
+              ? "草图轮廓 → 采样 36 点 → 旋转成体 · 对称性 0.98"
+              : stages[idx].log.replace("{n}", String(r + 1));
+        push(`[${stamp()}] ${stages[idx].agent} ▸ ${line}`);
         if (idx === 2) setReveal(0);
         if (idx >= 2) setReveal((idx - 1) / 5);
       }, t);
@@ -175,6 +242,21 @@ export default function AgentStudio() {
       push(`[${stamp()}] Review Board ▸ 评分 ${next.toFixed(1)} · 新版本已生成`);
       setRefining(false);
     }, 2400);
+  }
+
+  function toggleVoice() {
+    if (recording === "rec") return;
+    if (recording === "done") {
+      setRecording("idle");
+      return;
+    }
+    setRecording("rec");
+    push(`[${stamp()}] Orchestrator ▸ 开始录音 · 语音通道已接入`);
+    later(() => {
+      setRecording("done");
+      setPrompt("青花梅瓶，小口短颈，丰肩敛腹，器足外撇");
+      push(`[${stamp()}] Orchestrator ▸ 语音转写完成（2.1s）→ “青花梅瓶，小口短颈，丰肩敛腹…”`);
+    }, 2200);
   }
 
   const scoreDisplay = useMemo(() => score, [score]);
@@ -240,15 +322,46 @@ export default function AgentStudio() {
               </label>
             )}
             {modality === "text" && (
-              <textarea className="field mt-2 h-28 resize-none" placeholder="用一句话描述器型，例如：青白釉梅瓶，小口短颈，丰肩敛腹…" />
+              <textarea
+                className="field mt-2 h-28 resize-none leading-6"
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onBlur={() => prompt.trim() && push(`[${stamp()}] Orchestrator ▸ 文本输入：“${prompt.trim().slice(0, 18)}…”`)}
+                placeholder="用一句话描述器型，例如：青白釉梅瓶，小口短颈，丰肩敛腹…"
+              />
             )}
-            {modality === "voice" && <div className="mt-2 flex h-28 items-center justify-center rounded-xl border border-dashed border-ink/25 text-xs text-ink-soft">语音通道接入中 · 可先用文字描述</div>}
-            {modality === "sketch" && <div className="mt-2 flex h-28 items-center justify-center rounded-xl border border-dashed border-ink/25 text-xs text-ink-soft">草图通道接入中 · 可先用照片</div>}
+            {modality === "voice" && (
+              <div className="mt-2 flex h-36 flex-col justify-between rounded-xl border border-ink/15 bg-paper/70 px-3 py-2">
+                <div className="flex items-center justify-between text-[10px] tracking-[0.2em] text-ink-soft">
+                  <span>{recording === "rec" ? "正在聆听…" : recording === "done" ? "转写完成" : "点击麦克风开始描述"}</span>
+                  <span className={recording === "rec" ? "animate-pulse text-gold" : ""}>{recording === "rec" ? "● REC" : "00:02"}</span>
+                </div>
+                <Waveform active={recording === "rec"} tick={tick} />
+                <div className={"text-xs leading-5 " + (recording === "done" ? "text-ink" : "text-ink-soft/70")}>
+                  {recording === "done" ? prompt : "“青花梅瓶，小口短颈，丰肩敛腹…”"}
+                </div>
+                <button
+                  onClick={toggleVoice}
+                  className={"mt-1 self-center rounded-full border px-4 py-1 text-xs tracking-wider transition-all " + (recording === "rec" ? "border-gold/60 bg-gold/15 text-gold" : "border-ink/20 text-ink-soft hover:border-gold/60 hover:text-gold")}
+                >
+                  {recording === "rec" ? "录音中" : recording === "done" ? "重新录制" : "● 开始录音"}
+                </button>
+              </div>
+            )}
+            {modality === "sketch" && (
+              <div className="mt-2">
+                <SketchProfile mouth={mouth} belly={belly} onDone={() => push(`[${stamp()}] Profiler ▸ 草图轮廓已更新 · 口径 ${mouth} · 腹径 ${belly}`)} />
+                <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-soft">
+                  <label>口径<input type="range" min={16} max={36} value={mouth} onChange={(e) => setMouth(Number(e.target.value))} className="mt-1 w-full" /></label>
+                  <label>腹径<input type="range" min={60} max={95} value={belly} onChange={(e) => setBelly(Number(e.target.value))} className="mt-1 w-full" /></label>
+                </div>
+              </div>
+            )}
             {modality === "measure" && (
               <div className="mt-2 grid grid-cols-3 gap-2">
-                {["口径", "腹径", "通高"].map((k) => (
+                {["口径", "腹径", "通高"].map((k, i) => (
                   <label key={k} className="text-[11px] text-ink-soft">{k}
-                    <input className="field mt-1 px-2 py-1 text-xs" placeholder="cm" />
+                    <input className="field mt-1 px-2 py-1 text-xs" defaultValue={["6.2", "24.5", "38.0"][i]} />
                   </label>
                 ))}
               </div>

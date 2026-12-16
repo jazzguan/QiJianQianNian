@@ -54,6 +54,31 @@ if (!only || only === 'studio') await record('studio', async (page) => {
   await sleep(page, 3600);
 });
 
+if (!only || only === 'modalities') await record('modalities', async (page) => {
+  await page.goto('http://localhost:5173/studio', {waitUntil: 'load'});
+  await sleep(page, 2600);
+  await page.getByRole('button', {name: /自然语言/}).click({timeout: 8000});
+  await sleep(page, 700);
+  await page.locator('textarea').fill('');
+  await page.locator('textarea').pressSequentially('青白釉梅瓶，小口短颈，丰肩敛腹', {delay: 70});
+  await sleep(page, 600);
+  await page.getByRole('button', {name: '启动智能体流水线'}).click({timeout: 8000});
+  await sleep(page, 2600);
+  await page.getByRole('button', {name: /语音描述/}).click({timeout: 8000});
+  await sleep(page, 700);
+  await page.getByRole('button', {name: /开始录音/}).click({timeout: 8000});
+  await sleep(page, 3400);
+  await page.getByRole('button', {name: /轮廓草图/}).click({timeout: 8000});
+  await sleep(page, 1100);
+  const belly = page.locator('input[type=range]').nth(2);
+  await belly.focus();
+  for (let i = 0; i < 7; i++) { await page.keyboard.press('ArrowRight'); await sleep(page, 120); }
+  for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowLeft'); await sleep(page, 120); }
+  await sleep(page, 900);
+  await page.getByRole('button', {name: '重新运行'}).click({timeout: 8000});
+  await sleep(page, 3400);
+});
+
 if (!only || only === 'library') await record('library', async (page) => {
   await page.goto('http://localhost:5173/library', {waitUntil: 'load'});
   await sleep(page, 2500);

@@ -3,9 +3,9 @@ import {AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame} from 'remoti
 import {FontGate} from './FontGate';
 import {db} from './beats';
 import {PainMacro, PainTriad} from './shots/Act1';
-import {ArchFlow, AgentSteps, ThreeTracks, Fingerprint, QualityScore, Decimation, MeasureAccuracy, CriticLoop} from './shots/Act2';
+import {ArchFlow, AgentSteps, ThreeTracks, Fingerprint, QualityScore, Decimation, MeasureAccuracy} from './shots/Act2';
 import {DemoIntro, MatrixFinale} from './shots/Act3';
-import {HookReveal, BrandV2, PainV2, MultimodalIn, AgentLoopConsole, ImpactBoard, CinemaDemo, OutroV2} from './shots/V2';
+import {HookReveal, BrandV2, PainV2, AgentLoopConsole, ImpactBoard, CinemaDemo, OutroV2} from './shots/V2';
 
 const S: React.FC<{from: number; to: number; children: React.ReactNode}> = ({from, to, children}) => (
   <Sequence from={db(from)} durationInFrames={db(to) - db(from)}>{children}</Sequence>
@@ -43,28 +43,25 @@ export const Main: React.FC = () => {
         <S from={26} to={28}><Decimation /></S>
         <S from={28} to={30}><MeasureAccuracy /></S>
         <S from={30} to={36}><AgentLoopConsole /></S>
-        <S from={36} to={39}><MultimodalIn /></S>
-        <S from={39} to={41}><CriticLoop /></S>
-
         {/* 第三幕 · Demo（真实前端录屏） */}
-        <S from={41} to={42}><DemoIntro /></S>
-        <S from={42} to={50}>
+        <S from={36} to={37}><DemoIntro /></S>
+        <S from={37} to={45}>
+          <CinemaDemo src="demo2/modalities.mp4" rate={1.25} startFrom={90} label="多模态输入 · 一句话、一段语音、一笔轮廓" en="MULTIMODAL INPUT" callout="一句话、一段语音、一笔轮廓，都能驱动重建" />
+        </S>
+        <S from={45} to={53}>
           <CinemaDemo src="demo2/studio.mp4" rate={1.24} label="智能体重建工作台" en="AGENT STUDIO" callout="七个智能体协作：生成 → 评估 → 评审驳回 → 回炉 → 通过，再用一句指令精修" />
         </S>
-        <S from={50} to={54}>
-          <CinemaDemo src="demo2/home.mp4" rate={1.3} startFrom={64} label="首页 · 一张照片立起来" en="HOME" callout="企业级工作台入口，20 件馆藏三维文物随手旋转" />
+        <S from={53} to={57}>
+          <CinemaDemo src="demo2/library.mp4" rate={1.0} label="文物库 · 三维查看" en="LIBRARY" callout="唐宋元明清，每一件都能拖拽、缩放、看细节" />
         </S>
-        <S from={54} to={58}>
-          <CinemaDemo src="demo2/library.mp4" label="文物库 · 三维查看" en="LIBRARY" callout="唐宋元明清，每一件都能拖拽、缩放、看细节" />
-        </S>
-        <S from={58} to={62}>
+        <S from={57} to={61}>
           <CinemaDemo src="demo2/timeline.mp4" rate={1.07} label="时间轴 · 形态演化" en="TIMELINE" callout="沿着千年时间轴，看器型如何随朝代流变" />
         </S>
-        <S from={62} to={66}>
+        <S from={61} to={65}>
           <CinemaDemo src="demo2/ai.mp4" rate={1.13} label="AI 讲解" en="AI EXPLAIN" callout="点选部位即时讲解，自由提问据馆藏作答" />
         </S>
-        <S from={66} to={69}>
-          <CinemaDemo src="demo2/learning.mp4" rate={1.3} label="学习中心" en="LEARNING" callout="63 道学习任务，答题即反馈" />
+        <S from={65} to={69}>
+          <CinemaDemo src="demo2/learning.mp4" rate={1.05} label="学习中心" en="LEARNING" callout="63 道学习任务，答题即反馈" />
         </S>
 
         {/* 成果数字 */}

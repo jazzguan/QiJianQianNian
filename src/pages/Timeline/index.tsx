@@ -145,8 +145,8 @@ export default function TimelinePage() {
                 right={item}
               />
             ) : (
-              <div className="panel h-[340px] overflow-hidden sm:h-[440px]">
-                <PorcelainViewer
+              <div className="hero-frame h-[340px] overflow-hidden sm:h-[440px]">
+                <PorcelainViewer showcase
                   shape={item.shape}
                   glaze={item.glaze}
                   modelUrl={item.modelUrl}
@@ -197,8 +197,8 @@ export default function TimelinePage() {
       ) : (
         <>
           {uploaded && current.porcelain && (
-            <div className="panel mt-8 h-[340px] overflow-hidden sm:h-[440px]">
-              <PorcelainViewer shape={current.porcelain.shape} glaze={current.porcelain.glaze}
+            <div className="hero-frame mt-8 h-[340px] overflow-hidden sm:h-[440px]">
+              <PorcelainViewer showcase shape={current.porcelain.shape} glaze={current.porcelain.glaze}
                 modelUrl={current.modelUrl ?? undefined} photoTexture={!!current.porcelain.textureProjection} showControls />
             </div>
           )}

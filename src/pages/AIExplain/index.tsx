@@ -84,8 +84,8 @@ function ArtifactExplanation({
   return (
     <div className="mt-6 grid gap-5 sm:mt-8 sm:gap-8 lg:grid-cols-[1fr_400px]">
       <div>
-        <div className="panel h-[360px] overflow-hidden sm:h-[440px] lg:h-[520px]">
-          <PorcelainViewer
+        <div className="hero-frame h-[360px] overflow-hidden sm:h-[440px] lg:h-[520px]">
+          <PorcelainViewer showcase
             photoTexture={!!porcelain.textureProjection}
             frontAccurate={
               porcelain.textureProjection?.geometry === "front-silhouette"

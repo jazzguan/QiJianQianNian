@@ -18,7 +18,7 @@ const rise = (f: number, start: number, dur = 16, dist = 40) => {
 };
 const lineGrow = (f: number, start: number, dur = 14) => easeOut(clamp01((f - start) / dur));
 
-const PHOTO = 'photos/cma-119681.jpg';
+const PHOTO = 'photos/hero-meiping-clean.jpg';
 const HERO = 'models/hero-meiping.glb';
 
 /* ---------- S1 钩子：照片 → 线框 → 成型（首帧即画面） ---------- */
@@ -329,6 +329,7 @@ export const CinemaDemo: React.FC<{src: string; label: string; en: string; callo
       <div style={{position: 'absolute', left: '50%', top: 118, width: 1740, height: 979, marginLeft: -870, borderRadius: 18, overflow: 'hidden', border: '1px solid rgba(201,162,39,0.45)', boxShadow: '0 50px 140px rgba(0,0,0,0.8), 0 0 90px rgba(201,162,39,0.14)', transform: `scale(${(0.965 + 0.035 * t) * push})`, opacity: t}}>
         <OffthreadVideo src={staticFile(src)} startFrom={startFrom} playbackRate={rate} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
       </div>
+      <div style={{position: 'absolute', left: 0, right: 0, bottom: 0, height: 150, background: 'linear-gradient(180deg, rgba(8,8,12,0) 0%, rgba(8,8,12,0.85) 70%)', pointerEvents: 'none'}} />
       <div style={{position: 'absolute', left: 90, bottom: 30, ...punch(f, 36, 10, 1.15)}}>
         <span style={{fontFamily: SERIF, fontSize: 44, fontWeight: 700, color: C.moon, letterSpacing: 2, textShadow: '0 4px 30px rgba(0,0,0,0.9)'}}>{callout}</span>
       </div>

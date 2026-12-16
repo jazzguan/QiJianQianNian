@@ -6,7 +6,7 @@ export default function ArtifactCard({ item }: { item: Porcelain }) {
       to={"/library/" + item.id}
       className="panel group overflow-hidden transition hover:-translate-y-0.5 hover:border-gold/50"
     >
-      <div className="flex h-36 items-center justify-center overflow-hidden bg-[#222c3c] sm:h-52">
+      <div className="flex h-40 items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_50%_42%,#6b5d4e_0%,#443c34_55%,#2b2620_100%)] sm:h-56">
         {item.imageUrl ? (
           <img
             src={item.imageUrl}
