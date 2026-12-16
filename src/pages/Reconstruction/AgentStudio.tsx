@@ -467,9 +467,9 @@ export default function AgentStudio() {
           {/* 自下而上的揭幕遮罩 */}
           <div
             className="pointer-events-none absolute inset-0 bg-[#2b2620]"
-            style={{ clipPath: `inset(0 0 ${Math.round(reveal * 100)}% 0)`, transition: "clip-path 0.6s ease" }}
+            style={{ clipPath: `inset(0 0 ${Math.round((profile ? 1 : reveal) * 100)}% 0)`, transition: "clip-path 0.6s ease" }}
           />
-          {status === "running" && reveal > 0 && reveal < 1 && (
+          {status === "running" && !profile && reveal > 0 && reveal < 1 && (
             <div className="pointer-events-none absolute inset-x-0 h-px bg-gradient-to-r from-transparent via-gold-soft to-transparent shadow-[0_0_24px_rgba(227,199,102,0.8)]" style={{ bottom: `${reveal * 100}%` }} />
           )}
           {status === "running" && <div className="scanline pointer-events-none absolute inset-0" />}

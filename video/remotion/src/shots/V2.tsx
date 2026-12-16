@@ -95,7 +95,7 @@ export const BrandV2: React.FC = () => {
   return (
     <Stage glow="rgba(201,162,39,0.14)">
       <AbsoluteFill style={{left: '38%', width: '62%', opacity: 0.75}}>
-        <ModelView src={HERO} width={1190} height={1080} speed={0.014} fit={3.4} zoom={4.2} />
+        <ModelView src={HERO} width={1190} height={1080} speed={0.014} fit={3.4} zoom={6.3} />
       </AbsoluteFill>
       <AbsoluteFill style={{background: 'linear-gradient(90deg, rgba(11,14,19,0.95) 0%, rgba(11,14,19,0.6) 45%, transparent 75%)'}} />
       <div style={{position: 'absolute', left: 110, top: 250, ...punch(f, 0, 12, 1.4)}}>
