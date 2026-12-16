@@ -8,8 +8,9 @@ from PIL import Image
 from pygltflib import GLTF2
 from app.photo_surface import photo_surface,profile_mesh,apply_photo_texture,export_photo_model
 from app.front_surface import FrontSurface
-from app.catalog_mouths import Mouth, build_catalog_vessel
-from app.catalog_texture import texture_catalog_mesh
+from app.catalog_handles import CATALOG_HANDLES, prepare_catalog_surface
+from app.catalog_mouths import CATALOG_MOUTHS, Mouth, build_catalog_vessel
+from app.catalog_texture import PaleGlaze, catalog_atlas, texture_catalog_mesh
 from app.upload_surface import UPLOAD_MOUTH_CHART_WIDTH, find_opening, fit_opening, smooth_quick_mesh, upload_texture
 from app.upload_body import _section_radii, round_upload_body
 from app.upload_topology import _handle_holes, photo_lip, quick_handle_band, refine_upload_topology, visible_handle_holes
@@ -97,6 +98,42 @@ class PhotoSurfaceTests(unittest.TestCase):
         self.assertGreater(np.count_nonzero(flank < 40), 10)
         self.assertGreater(np.count_nonzero(flank > 195), 10)
         np.testing.assert_allclose(atlas[360, 0], atlas[360, 360], atol=4)
+
+    def test_pale_glaze_tames_flank_shadow_and_preserves_paint_and_ridges(self):
+        height, width = 250, 210
+        rows, cols = np.ogrid[:height, :width]
+        mask = (rows >= 18) & (rows < 235) & (cols >= 20) & (cols < 190)
+        shade = 54 * ((cols - 105) / 85)**2
+        ridges = np.where(rows % 20 < 4, -18, 0)
+        glaze = np.array([204, 212, 206], dtype=float) + (ridges - shade)[:, :, None]
+        painted = (rows >= 77) & (rows < 134) & (np.abs(cols - 104) <= 5)
+        glaze[painted] -= [100, 91, 28]
+        image = Image.fromarray(np.where(mask[:, :, None], glaze, 20).astype(np.uint8))
+        surface = FrontSurface(image, mask)
+        mouth = Mouth(20, 189, 21)
+        size = 512
+        original = np.asarray(catalog_atlas(surface, size=size, mouth=mouth), dtype=float)[:, :size]
+        edited = np.asarray(catalog_atlas(surface, size=size, mouth=mouth,
+                                        pale_glaze=PaleGlaze(painted=True)), dtype=float)[:, :size]
+        self.assertLess(np.ptp(np.median(edited[290:430, :, 1], axis=0)),
+                        np.ptp(np.median(original[290:430, :, 1], axis=0)) * .65)
+        self.assertGreater(np.ptp(np.median(edited[290:430, :, 1], axis=1)), 13)
+        self.assertGreater(np.median(edited[160:235, :4, 2] - edited[160:235, :4, 0]), 60)
+
+    def test_turquoise_catalog_vase_suppresses_bands_and_keeps_rim(self):
+        artifact = 'cma-93946'
+        original = Path(__file__).parent / 'data' / 'images' / f'{artifact}.jpg'
+        spec = CATALOG_HANDLES[artifact]
+        mouth = CATALOG_MOUTHS[artifact]
+        with Image.open(original) as image:
+            surface = prepare_catalog_surface(image, spec)
+        size = 512
+        atlas = np.asarray(catalog_atlas(surface, spec, size=size, mouth=mouth), dtype=float)
+        body = atlas[24:-8, :size, 1]
+        self.assertLessEqual(np.ptp(np.median(body, axis=1)), 6)
+        self.assertLessEqual(np.ptp(np.median(body, axis=0)), 6)
+        self.assertGreater(np.percentile(body, 99) - np.percentile(body, 1), 3)
+        self.assertGreater(np.mean(atlas[0, :size, 0] - atlas[0, :size, 2] > 10), .95)
 
     def test_local_wrapped_atlas_avoids_wide_golden_fringe(self):
         mask = np.zeros((170, 480), dtype=bool)

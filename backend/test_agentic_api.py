@@ -18,6 +18,7 @@ from PIL import Image
 from app import config, storage
 from app.main import app
 from app.interactive_refine import refine_scene
+from app.agent_pipeline import _references
 from app.image_purifier import encode_image
 from app.providers import ProviderError
 from app import hunyuan_cloud_engine, tripo_cloud_engine
@@ -136,6 +137,30 @@ class AgenticApiTest(unittest.TestCase):
             assessment, *_ = review(scene, None, diagnosis, 'external-glb', None, use_vision=True, allow_redraw=False)
         self.assertEqual(assessment['visualScore'], 0)
         self.assertTrue(assessment['critical'])
+
+    def test_independent_shape_thickness_decoration_and_photo_scores(self):
+        mesh = trimesh.creation.revolve([[0, 0], [3, 0], [4, 8], [2.5, 18], [2, 24], [0, 24]])
+        mesh.visual = trimesh.visual.TextureVisuals(
+            uv=mesh.vertices[:, [0, 1]] / 6 + .5,
+            material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.new('RGB', (4, 4), '#44766b')))
+        diagnosis = diagnose(None, use_vision=False)
+        diagnosis.update(flatProfile=True, depthRatio=.33)
+        assessment, *_ = review(trimesh.Scene(mesh), None, diagnosis, 'external-glb', None,
+                                use_vision=False, allow_redraw=False)
+        dimensions = assessment['dimensions']
+        self.assertEqual(dimensions['decorationBasis'], 'texture-geometry')
+        self.assertEqual(dimensions['photoEvidenceBasis'], 'photo-geometry')
+        self.assertIsNotNone(dimensions['thicknessScore'])
+        for key in ('shapeScore', 'thicknessScore', 'decorationScore', 'photoEvidenceScore'):
+            self.assertGreaterEqual(dimensions[key], 0)
+            self.assertLessEqual(dimensions[key], 100)
+        with patch('app.render_critic.vision_completion', return_value={
+            'score': 88, 'decorationScore': 76, 'photoEvidenceScore': 82, 'defects': [], 'critical': False,
+        }):
+            assessed, *_ = review(trimesh.Scene(mesh), None, diagnosis, 'external-glb', None,
+                                  use_vision=True, allow_redraw=False)
+        self.assertEqual(assessed['dimensions']['decorationBasis'], 'texture-vision')
+        self.assertEqual(assessed['dimensions']['photoEvidenceBasis'], 'photo-vision')
 
     def test_external_glb_v1_and_local_fast_visual_opt_in(self):
         mesh = trimesh.creation.revolve([[0, 0], [4, 0], [7, 8], [6, 18], [3, 24], [3, 30], [0, 30]],
@@ -374,6 +399,36 @@ class AgenticApiTest(unittest.TestCase):
             self.assertEqual(vision.call_count, 5)
             self.assertEqual(cloud.call_count, 3)
 
+    def test_tokenhub_uses_a_real_side_photo_when_hosting_succeeds(self):
+        task_id = 'hosted-side-fixture'
+        task = {'status': 'processing', 'created': time.time(), 'captureRisks': [],
+                'depthWidthRatioHint': None, 'depthWidthRatioOverride': None, 'agentTrace': []}
+        image = Image.new('RGBA', (160, 240), (0, 0, 0, 0))
+        pixels = np.asarray(image).copy()
+        pixels[20:220, 35:125] = [100, 130, 120, 255]
+        front, side = Image.fromarray(pixels), Image.fromarray(pixels)
+        hosted_url = 'https://asset.cos.ap-guangzhou.tencentcos.cn/real-side.jpg'
+        with tempfile.TemporaryDirectory(dir=config.OUTPUT_DIR) as folder, \
+             patch.object(storage, 'DB_PATH', str(Path(folder) / 'test.sqlite3')), \
+             patch.object(config, 'OUTPUT_DIR', folder), \
+             patch('app.agent_pipeline.purify', side_effect=lambda photo, *args, **kwargs: (
+                 (front if photo == b'front' else side), 'fixture', False, [], None)), \
+             patch('app.agent_pipeline.multiview_transport', return_value='hosted'), \
+             patch('app.agent_pipeline._edit', return_value=(side.convert('RGB'), hosted_url)) as edit:
+            storage.initialize()
+            with storage.connect() as db:
+                db.execute("INSERT INTO users(id,username,password,created) VALUES('fixture-user','fixture',?,?)",
+                           ('x', time.time()))
+            storage.save_reconstruction(task_id, task, 'fixture-user')
+            diagnosis = diagnose(None, use_vision=False)
+            _, views, refs = _references(task_id, 'v1', b'front', diagnosis, 'hunyuan_cloud', True,
+                                         side_photo=b'side', task=task)
+            self.assertEqual(views, {'right': hosted_url})
+            self.assertEqual(set(refs['multiviewUrls']), {'right'})
+            self.assertEqual(diagnosis['sideEvidence']['source'], 'photo-pair')
+            self.assertIn('真实 90° 侧图', storage.reconstruction(task_id)['agentTrace'][-1]['summary'])
+            edit.assert_called_once()
+
     def test_cloud_request_contracts(self):
         glb = trimesh.Scene(trimesh.creation.box()).export(file_type='glb')
         references = {'right': b'right', 'back': b'back', 'left': b'left'}
@@ -386,6 +441,7 @@ class AgenticApiTest(unittest.TestCase):
             body = json.loads(request.content)
             if request.headers['x-tc-action'] == 'SubmitHunyuanTo3DProJob':
                 self.assertTrue(body['EnablePBR'])
+                self.assertNotIn('FaceCount', body)
                 self.assertEqual(body['ImageBase64'], 'ZnJvbnQ=')
                 self.assertEqual([entry['ViewType'] for entry in body['MultiViewImages']], list(references))
                 return httpx.Response(200, json={'Response': {'JobId': 'test-job'}})
@@ -438,7 +494,7 @@ class AgenticApiTest(unittest.TestCase):
             payload = json.loads(request.content)
             if request.url.path.endswith('/submit'):
                 self.assertEqual(payload, {
-                    'model': 'hy-3d-3.1', 'image_base64': 'ZnJvbnQ=', 'enable_pbr': True, 'face_count': 120000,
+                    'model': 'hy-3d-3.1', 'image_base64': 'ZnJvbnQ=', 'enable_pbr': True,
                     'multi_view_images': [{'view_type': 'right', 'view_image_url': 'https://asset.cos.ap-guangzhou.tencentcos.cn/right.jpg'}],
                 })
                 return httpx.Response(200, json={'id': 'job-1', 'status': 'queued'})
@@ -451,6 +507,7 @@ class AgenticApiTest(unittest.TestCase):
             'TOKENHUB_API_KEY': 'tokenhub-test-key',
             'QJQN_TOKENHUB_ENDPOINT': 'https://tokenhub.tencentmaas.com',
             'QJQN_TOKENHUB_3D_MODEL': 'hy-3d-3.1',
+            'QJQN_HUNYUAN_FACE_COUNT': '',
         }):
             self.assertTrue(hunyuan_cloud_engine.is_available())
             self.assertTrue(hunyuan_cloud_engine.uses_hosted_views())
@@ -464,6 +521,16 @@ class AgenticApiTest(unittest.TestCase):
             ('tokenhub.tencentmaas.com', '/v1/api/3d/query'),
             ('asset.cos.ap-guangzhou.tencentcos.cn', '/result.glb'),
         ])
+
+    def test_hunyuan_face_count_is_an_explicit_paid_option(self):
+        with patch.dict(os.environ, {'QJQN_HUNYUAN_FACE_COUNT': ''}):
+            self.assertIsNone(hunyuan_cloud_engine._face_count())
+        with patch.dict(os.environ, {'QJQN_HUNYUAN_FACE_COUNT': '120000'}):
+            self.assertEqual(hunyuan_cloud_engine._face_count(), 120000)
+        for value in ('abc', '0', '1500001'):
+            with self.subTest(value=value), patch.dict(os.environ, {'QJQN_HUNYUAN_FACE_COUNT': value}):
+                with self.assertRaises(ProviderError):
+                    hunyuan_cloud_engine._face_count()
 
     def test_critic_renders_pbr_base_color(self):
         mesh = trimesh.creation.box()

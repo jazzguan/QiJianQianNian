@@ -54,7 +54,8 @@ export default function Reconstruction() {
     [availableEngines, setAvailableEngines] = useState<string[]>(["silhouette"]),
     [multiviewEngines, setMultiviewEngines] = useState<string[]>([]),
     [imageEditing, setImageEditing] = useState(false),
-    [enableMultiview, setEnableMultiview] = useState(true),
+    [enableMultiview, setEnableMultiview] = useState(false),
+    [maxRefineRounds, setMaxRefineRounds] = useState(0),
     [flatPrior, setFlatPrior] = useState(false),
     [reflectionCut, setReflectionCut] = useState(""),
     [submitting, setSubmitting] = useState(false),
@@ -201,7 +202,7 @@ export default function Reconstruction() {
       return;
     }
     await startTask(() => mode === "agentic" || (mode === "hunyuan" && capture?.sideImage)
-      ? service.reconstructAgentic(file, mode === "hunyuan" ? "hunyuan" : agentEngine, mode === "agentic" && enableMultiview, flatPrior ? "flat" : "auto", cut, capture, mouth)
+      ? service.reconstructAgentic(file, mode === "hunyuan" ? "hunyuan" : agentEngine, mode === "agentic" && enableMultiview, flatPrior ? "flat" : "auto", cut, capture, mouth, maxRefineRounds)
       : service.reconstruct(file, mode, mouth, heightCm));
   }
   async function startTask(create: () => Promise<ReconstructTask>) {
@@ -385,9 +386,17 @@ export default function Reconstruction() {
                 {offerMultiview && (
                   <label className="flex items-center gap-2">
                     <input type="checkbox" checked={enableMultiview} disabled={loading || refining || submitting}
-                      onChange={(event) => setEnableMultiview(event.target.checked)} className="accent-gold" />合成侧面与背面参考
+                      onChange={(event) => setEnableMultiview(event.target.checked)} className="accent-gold" />多视角参考（无真实侧图时合成 3 张，会增加云端费用）
                   </label>
                 )}
+                <label className="flex items-center justify-between gap-2">
+                  自动返工轮数
+                  <select aria-label="自动返工轮数" value={maxRefineRounds} disabled={loading || refining || submitting}
+                    onChange={(event) => setMaxRefineRounds(Number(event.target.value))}
+                    className="rounded border border-ink/20 bg-paper px-2 py-1.5 text-ink">
+                    <option value={0}>0 · 最省费用</option><option value={1}>1 · 均衡</option><option value={2}>2 · 更多尝试</option>
+                  </select>
+                </label>
                 <label className="flex items-center gap-2">
                   <input type="checkbox" className="accent-gold" checked={flatPrior}
                     disabled={loading || refining || submitting} onChange={(event) => setFlatPrior(event.target.checked)} />

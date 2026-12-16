@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import time
 from pathlib import Path
 from urllib import error, request
 from urllib.parse import urlsplit
@@ -46,31 +47,53 @@ class NoRedirect(request.HTTPRedirectHandler):
         raise error.HTTPError(req.full_url, code, '接口发生重定向', headers, fp)
 
 
+def _retry_budget():
+    """Transient transport drops are retried; auth and quota errors never are."""
+    try:
+        attempts = int(os.environ.get('ATRIA_MAX_ATTEMPTS', '3'))
+    except ValueError:
+        raise ProviderError('ATRIA_MAX_ATTEMPTS 必须是正整数') from None
+    if attempts < 1:
+        raise ProviderError('ATRIA_MAX_ATTEMPTS 必须是正整数')
+    return min(attempts, 5)
+
+
 def post_json(url, body, headers, secret, timeout=180):
     if not secret:
         raise ProviderNotConfigured('模型服务尚未配置密钥')
-    req = request.Request(
-        url, data=json.dumps(body, ensure_ascii=False).encode('utf-8'), method='POST',
-        headers={'Content-Type': 'application/json', 'Accept': 'application/json',
-                 'User-Agent': 'QiJianQianNian/1.0', **headers},
-    )
-    try:
-        with request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
-            return json.load(response)
-    except error.HTTPError as exc:
-        with exc:
-            if exc.code == 405:
-                raise ProviderHTTPError(exc.code, '模型服务返回 405。请核对模型服务的 API 地址。') from None
-            message = ''
-            content_type = exc.headers.get_content_type() if exc.headers else ''
-            if content_type == 'application/json' or content_type.endswith('+json'):
-                message = exc.read(4096).decode('utf-8', errors='replace').replace(secret, '[redacted]')
-        detail = f'：{message[:240]}' if message else ''
-        raise ProviderHTTPError(exc.code, f'模型服务返回 {exc.code}{detail}') from None
-    except (error.URLError, TimeoutError, OSError) as exc:
-        raise ProviderError(f'模型服务连接失败：{str(exc).replace(secret, "[redacted]")[:200]}') from None
-    except (ValueError, KeyError, IndexError):
-        raise ProviderError('模型服务返回格式无法解析') from None
+    payload = json.dumps(body, ensure_ascii=False).encode('utf-8')
+    attempts = _retry_budget()
+    for attempt in range(attempts):
+        req = request.Request(
+            url, data=payload, method='POST',
+            headers={'Content-Type': 'application/json', 'Accept': 'application/json',
+                     'User-Agent': 'QiJianQianNian/1.0', **headers},
+        )
+        try:
+            with request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
+                return json.load(response)
+        except error.HTTPError as exc:
+            with exc:
+                if exc.code == 405:
+                    raise ProviderHTTPError(exc.code, '模型服务返回 405。请核对模型服务的 API 地址。') from None
+                message = ''
+                content_type = exc.headers.get_content_type() if exc.headers else ''
+                if content_type == 'application/json' or content_type.endswith('+json'):
+                    message = exc.read(4096).decode('utf-8', errors='replace').replace(secret, '[redacted]')
+            detail = f'：{message[:240]}' if message else ''
+            # 5xx and 429 can succeed on a later attempt; 4xx auth/model errors cannot.
+            if exc.code in {429, 500, 502, 503, 504} and attempt + 1 < attempts:
+                time.sleep(min(2 ** attempt, 4))
+                continue
+            raise ProviderHTTPError(exc.code, f'模型服务返回 {exc.code}{detail}') from None
+        except (error.URLError, TimeoutError, OSError) as exc:
+            if attempt + 1 < attempts:
+                time.sleep(min(2 ** attempt, 4))
+                continue
+            raise ProviderError(f'模型服务连接失败：{str(exc).replace(secret, "[redacted]")[:200]}') from None
+        except (ValueError, KeyError, IndexError):
+            raise ProviderError('模型服务返回格式无法解析') from None
+    raise ProviderError('模型服务连接失败：重试次数已用尽')
 
 
 def parse_object(text):

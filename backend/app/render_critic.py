@@ -177,14 +177,21 @@ def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, 
     actions.update(mouth_actions)
     grid = _render(parts, mesh.bounds)
     specialty_penalty = 6.0 if 'mouth' in mouth_actions else (5.0 if 'cavity' in mouth_actions else 0.0)
+    shape_penalty = specialty_penalty
     if 'floor' in actions:
-        specialty_penalty += min(6, 8 * (measurements['baseExpansion'] - 1.25))
+        floor_penalty = min(6, 8 * (measurements['baseExpansion'] - 1.25))
+        specialty_penalty += floor_penalty
+        shape_penalty += floor_penalty
     if 'depth' in actions:
         specialty_penalty += min(8, 10 * abs(1 - measurements['depthRatio'] / measurements['expectedDepthRatio']))
     if 'symmetry' in actions:
-        specialty_penalty += min(4, 45 * measurements['symmetryError'])
+        symmetry_penalty = min(4, 45 * measurements['symmetryError'])
+        specialty_penalty += symmetry_penalty
+        shape_penalty += symmetry_penalty
     geometry_score = round(max(0, quality['score'] - specialty_penalty), 1)
     visual_score = None
+    visual_decoration = None
+    visual_photo_evidence = None
     note = '离线或视觉服务不可用，当前使用几何评分'
     redraw = None
     if use_vision:
@@ -221,7 +228,9 @@ def review(scene, evidence_surface, diagnosis, engine, original, *, use_vision, 
 侧背面无真实对照，仅评价一致性和明显伪影。评分为 0 到 100 的整数：90 表示整体自然、细节较完整，
 70 表示器型清楚但有局部缺陷，40 表示大块结构或整体比例错误，0 仅用于右侧未显示可辨认的模型。
 轻微纹理接缝与大型结构缺失分开处理。只返回 JSON：
-score（0-100 数字）、defects（简短中文字符串数组）、critical（明显粘连/缺损时 true）、
+score（0-100 数字）、decorationScore（仅可见纹饰的颜色、接缝与图案保真，0-100）、
+photoEvidenceScore（仅模型与原照片可见证据的一致程度，不对无照片背面猜测打分，0-100）、
+defects（简短中文字符串数组）、critical（明显粘连/缺损时 true）、
 repair（仅当侧面、双耳、纹理确需生成修复时填写中文重绘方向，其余情况 null）。"""
         try:
             data = vision_completion(encode_image(comparison), 'image/jpeg', prompt)
@@ -231,6 +240,13 @@ repair（仅当侧面、双耳、纹理确需生成修复时填写中文重绘�
                 note = '视觉模型返回异常分值，已回退几何评分'
             elif valid:
                 visual_score = round(float(score), 1)
+                for key, target in (('decorationScore', 'decoration'), ('photoEvidenceScore', 'evidence')):
+                    value = data.get(key)
+                    if type(value) in (int, float) and 0 <= value <= 100:
+                        if target == 'decoration':
+                            visual_decoration = float(value)
+                        else:
+                            visual_photo_evidence = float(value)
                 found = data.get('defects')
                 if isinstance(found, list):
                     defects.extend(item[:160] for item in found[:5] if isinstance(item, str))
@@ -244,11 +260,39 @@ repair（仅当侧面、双耳、纹理确需生成修复时填写中文重绘�
         except ProviderError:
             note = '视觉服务调用失败，本版采用几何评分'
     score = round((geometry_score + visual_score) / 2, 1) if visual_score is not None else geometry_score
+    # Independent dimensions prevent a high mesh score from hiding thickness or motif problems.
+    shape_score = round(max(0, quality['items']['structure']['score'] * .25 +
+                            quality['items']['silhouette']['score'] * .75 - shape_penalty), 1)
+    thickness_score = None
+    thickness_target = measurements.get('expectedDepthRatio')
+    if thickness_target is None:
+        thickness_target = diagnosis.get('sideEvidence', {}).get('ratio')
+    measured_depth = measurements.get('depthRatio')
+    if thickness_target and measured_depth:
+        relative_error = abs(measured_depth - thickness_target) / max(thickness_target, .01)
+        thickness_score = round(max(0, 100 * (1 - relative_error / .60)), 1)
+    decoration_score = quality['items']['texture']['score']
+    if visual_decoration is not None:
+        decoration_score = (decoration_score + visual_decoration) / 2
+    photo_evidence_score = (quality['items']['silhouette']['score'] * .75 +
+                            quality['items']['evidence']['score'] * .25)
+    if visual_photo_evidence is not None:
+        photo_evidence_score = (photo_evidence_score + visual_photo_evidence) / 2
+    dimensions = {
+        'shapeScore': shape_score,
+        'thicknessScore': thickness_score,
+        'decorationScore': round(decoration_score, 1),
+        'photoEvidenceScore': round(photo_evidence_score, 1),
+        'decorationBasis': 'texture-vision' if visual_decoration is not None else 'texture-geometry',
+        'photoEvidenceBasis': 'photo-vision' if visual_photo_evidence is not None else 'photo-geometry',
+        'thicknessNote': None if thickness_score is not None else '缺少侧图或器型厚度证据，厚度不参与评分',
+    }
     assessment = {
         'score': score, 'geometryScore': geometry_score, 'visualScore': visual_score,
         'basis': 'geometry-vision' if visual_score is not None else 'geometry',
         'note': note, 'critical': critical, 'defects': defects, 'measurements': measurements,
         'actions': actions, 'redraw': redraw, 'specialtyPenalty': round(specialty_penalty, 1),
+        'dimensions': dimensions,
     }
     return assessment, quality, grid, mesh, evidence
 

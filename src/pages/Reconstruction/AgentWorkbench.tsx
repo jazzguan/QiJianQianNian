@@ -120,13 +120,13 @@ export function AgentTrace({ data, ready }: { data: AgentTaskDetails; ready: boo
         {entry?.agent === 'critic' && entry.topViewUrl && (
           <a className="inline-block text-gold underline" href={entry.topViewUrl} target="_blank" rel="noreferrer">查看本次质检的 TOP 俯视图</a>
         )}
-        {entry?.agent === 'multiview' && entry.imageUrl && (
+        {entry?.agent === 'multiview' && entry.imageUrl && Object.keys(data.multiviewUrls ?? {}).length > 1 && (
           <p>顺序为正面参考、合成右视、合成背视、合成左视。</p>
         )}
         {entry?.agent === 'multiview' && entry.imageUrl && entry.version === data.currentVersion && (
           <div className="flex flex-wrap gap-3">
             {Object.entries(data.multiviewUrls ?? {}).map(([key, url]) => (
-              <a key={key} href={url} download className="text-gold underline">{data.resolvedEngine === 'dgx' ? ({right:'右视',back:'背视',left:'左视'}[key] + ' · 上传参考') : VIEW_LABELS[key as keyof typeof VIEW_LABELS]}</a>
+              <a key={key} href={url} download className="text-gold underline">{data.resolvedEngine === 'dgx' ? ({right:'右视',back:'背视',left:'左视'}[key] + ' · 上传参考') : pair && key === 'right' ? '右视 · 真实侧图净化' : VIEW_LABELS[key as keyof typeof VIEW_LABELS]}</a>
             ))}
           </div>
         )}
@@ -305,6 +305,26 @@ export function AgentVersions({
         <p>几何 {assessment.geometryScore.toFixed(1)} · {assessment.visualScore === null ? '几何评分' : `视觉 ${assessment.visualScore.toFixed(1)} · 联合评分`}
           {assessment.critical && ' · 待处理严重缺陷'}</p>
         {assessment.visualScore === null && <p>{assessment.note}</p>}
+        {assessment.dimensions && (
+          <div className="space-y-2 rounded-lg border border-ink/10 bg-ivory/40 p-3" aria-label="独立质量维度评分">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {([
+                ['形状', assessment.dimensions.shapeScore],
+                ['厚度', assessment.dimensions.thicknessScore],
+                ['纹饰', assessment.dimensions.decorationScore],
+                ['照片证据', assessment.dimensions.photoEvidenceScore],
+              ] as const).map(([label, value]) => (
+                <div key={label} className="rounded bg-white/45 px-2 py-2 text-center">
+                  <span className="block text-xs">{label}</span>
+                  <strong className="text-lg text-ink">{value === null ? '未评分' : value.toFixed(1)}</strong>
+                </div>
+              ))}
+            </div>
+            {assessment.dimensions.thicknessNote && <p className="text-xs">{assessment.dimensions.thicknessNote}</p>}
+            <p className="text-xs">纹饰：{assessment.dimensions.decorationBasis === 'texture-vision' ? 'UV 测量 + 视觉复核' : 'UV 连续性测量'} ·
+              照片证据：{assessment.dimensions.photoEvidenceBasis === 'photo-vision' ? '轮廓与可观测性 + 视觉复核' : '轮廓与可观测性测量'}</p>
+          </div>
+        )}
         {assessment.measurements.depthRatio != null && (
           <p>腹部厚宽比 {Math.round(assessment.measurements.depthRatio * 100)}%
             {assessment.measurements.expectedDepthRatio != null && ` · 器型先验 ${Math.round(assessment.measurements.expectedDepthRatio * 100)}%`}</p>

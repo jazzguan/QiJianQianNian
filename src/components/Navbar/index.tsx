@@ -4,7 +4,7 @@ import { useAuth } from "../../stores/Platform";
 const links = [
   { to: "/", label: "首页", end: true },
   { to: "/library", label: "文物库", end: false },
-  { to: "/reconstruction", label: "三维复原", end: false },
+  { to: "/studio", label: "智能体重建", end: false },
   { to: "/fingerprint", label: "形制检索", end: false },
   { to: "/quality", label: "质量评分", end: false },
   { to: "/timeline", label: "历史演化", end: false },
@@ -91,7 +91,8 @@ export function Navbar() {
             <span className="mobile-bottom-dot" />
             <span>
               {link.label
-                .replace("三维", "")
+                .replace("智能体", "")
+                .replace("重建", "")
                 .replace("历史", "")
                 .replace("形态", "")
                 .replace("中心", "")}

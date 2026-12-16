@@ -309,12 +309,13 @@ def export_photo_model(mesh,path):
 def collection_surface(artifact,media):
     from .catalog_handles import CATALOG_HANDLES, build_catalog_handle_mesh, prepare_catalog_surface
     from .catalog_mouths import CATALOG_MOUTHS, build_catalog_vessel
-    from .catalog_texture import catalog_texture_version, texture_catalog_mesh
+    from .catalog_texture import CATALOG_PALE_GLAZES, catalog_texture_version, texture_catalog_mesh
     from .uncertainty import compute_coarse_shape
     image_path=Path(media)/f'{artifact["id"]}.jpg'
     handles = CATALOG_HANDLES.get(artifact['id'])
+    pale_glaze = CATALOG_PALE_GLAZES.get(artifact['id'])
     with Image.open(image_path) as image:
-        surface = prepare_catalog_surface(image, handles)
+        surface = prepare_catalog_surface(image, handles, balance_lighting=not (pale_glaze and pale_glaze.painted))
     mouth = CATALOG_MOUTHS.get(artifact['id'])
     if handles:
         mesh = build_catalog_handle_mesh(surface, handles, mouth)
@@ -329,9 +330,9 @@ def collection_surface(artifact,media):
             preview = mesh.simplify_quadric_decimation(face_count=52000)
             if preview.is_watertight and preview.euler_number == mesh.euler_number:
                 mesh = preview
-        mesh = texture_catalog_mesh(mesh, surface, handles, mouth=mouth)
+        mesh = texture_catalog_mesh(mesh, surface, handles, mouth=mouth, pale_glaze=pale_glaze)
         surface.projection.update(
-            version=catalog_texture_version(mouth),
+            version=catalog_texture_version(mouth, handles, pale_glaze),
             method='正面照片投影、侧面纹样补全与器口独立贴图',
             mouth='open' if mouth.opening else 'covered',
         )
@@ -351,7 +352,7 @@ def collection_surface(artifact,media):
 def retouch_collection_texture(artifact, media):
     from .catalog_handles import CATALOG_HANDLES, prepare_catalog_surface
     from .catalog_mouths import CATALOG_MOUTHS
-    from .catalog_texture import catalog_atlas, catalog_texture_version
+    from .catalog_texture import CATALOG_PALE_GLAZES, catalog_atlas, catalog_texture_version, smooth_plain_glaze_normals
     existing = artifact.get('textureProjection') or {}
     registered_mouth = existing.get('mouth') is not None
     if not registered_mouth and existing.get('geometry') == 'front-silhouette':
@@ -359,14 +360,26 @@ def retouch_collection_texture(artifact, media):
     name = artifact['id']
     spec = CATALOG_HANDLES.get(name) if registered_mouth else None
     mouth = CATALOG_MOUTHS.get(name) if registered_mouth else None
-    version = catalog_texture_version(mouth)
-    if mouth and mouth.profile and existing.get('version') != version:
+    pale_glaze = CATALOG_PALE_GLAZES.get(name)
+    previous_layout = catalog_texture_version(mouth, spec)
+    version = catalog_texture_version(mouth, spec, pale_glaze)
+    existing_version = existing.get('version', 0)
+    if mouth and mouth.profile and not previous_layout <= existing_version <= version:
         return collection_surface(artifact, media)
     with Image.open(Path(media) / f'{name}.jpg') as image:
-        surface = prepare_catalog_surface(image, spec)
+        surface = prepare_catalog_surface(image, spec, balance_lighting=not (pale_glaze and pale_glaze.painted))
     mesh_path = Path(media) / f'{name}.glb'
-    mesh = trimesh.load_mesh(mesh_path, process=False)
-    mesh = attach_photo_texture(mesh, catalog_atlas(surface, spec, mouth=mouth), mesh.visual.uv)
+    scene = trimesh.load_scene(mesh_path, process=False)
+    mesh = scene.to_mesh()
+    if len(scene.graph.nodes_geometry) == 1:
+        transform, geometry = scene.graph[scene.graph.nodes_geometry[0]]
+        if np.array_equal(transform, np.eye(4)):
+            # Concatenation drops GLB vertex normals, including relief shading.
+            mesh = scene.geometry[geometry]
+    atlas = catalog_atlas(surface, spec, mouth=mouth, pale_glaze=pale_glaze)
+    mesh = attach_photo_texture(mesh, atlas, mesh.visual.uv)
+    if (spec and spec.get('plain_glaze_texture')) or (pale_glaze and pale_glaze.smooth_wall):
+        smooth_plain_glaze_normals(mesh, surface, spec)
     export_photo_model(mesh, mesh_path)
     mesh.visual.material.baseColorTexture.save(Path(media) / f'{name}.texture.jpg', quality=95, subsampling=0)
     return {

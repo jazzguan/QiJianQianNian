@@ -90,6 +90,42 @@ def selected_device() -> str:
     return "cuda" if requested == "cuda" or (requested == "auto" and torch.cuda.is_available()) else "cpu"
 
 
+@contextmanager
+def _cached_hub_only(enabled):
+    """Stop the Hub from probing huggingface.co when every weight is already local.
+
+    TripoSR pulls a DINO image encoder through transformers; without this the load
+    stalls on repeated network retries even though the snapshot is on disk.
+    """
+    names = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+    previous = {name: os.environ.get(name) for name in names}
+    # huggingface_hub freezes the flag at import time, so an already-imported
+    # module must be switched too; transformers re-reads the environment.
+    constants = sys.modules.get("huggingface_hub.constants")
+    frozen = getattr(constants, "HF_HUB_OFFLINE", None) if enabled else None
+    if enabled:
+        for name in names:
+            os.environ[name] = "1"
+        if constants is not None:
+            constants.HF_HUB_OFFLINE = True
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if constants is not None and frozen is not None:
+            constants.HF_HUB_OFFLINE = frozen
+
+
+def _dino_cached() -> bool:
+    hub = Path(os.environ.get("HF_HOME", Path(config.BASE_DIR) / "cache" / "huggingface")) / "hub"
+    root = Path(os.environ.get("HF_HUB_CACHE", hub))
+    return any((root / "models--facebook--dino-vitb16" / "snapshots").glob("*/config.json"))
+
+
 def get_model():
     """惰性加载 TripoSR 模型（进程内单例）。"""
     global _model, _device
@@ -105,7 +141,8 @@ def get_model():
             from tsr.system import TSR  # noqa: WPS433
             _set_state("loading", "下载/读取权重并构建网络", 10)
             device = selected_device()
-            with _skip_parameter_initialization():
+            with _cached_hub_only(snapshot is not None and _dino_cached()), \
+                    _skip_parameter_initialization():
                 model = TSR.from_pretrained(
                     str(snapshot) if snapshot is not None else config.MODEL_ID,
                     config_name=config.CONFIG_NAME,

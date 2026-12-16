@@ -28,6 +28,20 @@ def uses_hosted_views():
     return bool(os.getenv('TOKENHUB_API_KEY'))
 
 
+def _face_count():
+    """Leave FaceCount unset by default: the cloud add-on is optional and billed."""
+    raw = os.getenv('QJQN_HUNYUAN_FACE_COUNT', '').strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ProviderError('QJQN_HUNYUAN_FACE_COUNT 必须是正整数') from None
+    if not 10000 <= value <= 1500000:
+        raise ProviderError('QJQN_HUNYUAN_FACE_COUNT 应在 10000 到 1500000 之间')
+    return value
+
+
 def _tokenhub_call(client, endpoint, action, body, key):
     response = client.post(f'{endpoint}/v1/api/3d/{action}', json=body,
                            headers={'Authorization': f'Bearer {key}'})
@@ -55,7 +69,9 @@ def _tokenhub_reconstruct(image_bytes, progress, key, views):
     if model not in {'hy-3d-3.0', 'hy-3d-3.1'}:
         raise ProviderError('TokenHub 3D 模型请选择 hy-3d-3.1 或 hy-3d-3.0')
     body = {'model': model, 'image_base64': base64.b64encode(image_bytes).decode('ascii'),
-            'enable_pbr': True, 'face_count': 120000}
+            'enable_pbr': True}
+    if (face_count := _face_count()) is not None:
+        body['face_count'] = face_count
     if views:
         body['multi_view_images'] = [
             {'view_type': angle, 'view_image_url': validate_asset_url(url, TENCENT_STORAGE_DOMAINS)}
@@ -118,7 +134,9 @@ def reconstruct(image_bytes, progress, *, views=None):
         return base64.b64encode(data).decode('ascii')
 
     body = {'Model': os.getenv('QJQN_HUNYUAN_CLOUD_MODEL', '3.1'),
-            'ImageBase64': encode(image_bytes), 'EnablePBR': True, 'FaceCount': 120000}
+            'ImageBase64': encode(image_bytes), 'EnablePBR': True}
+    if (face_count := _face_count()) is not None:
+        body['FaceCount'] = face_count
     if views:
         body['MultiViewImages'] = [
             {'ViewType': view, 'ViewImageBase64': encode(data)} for view, data in views.items()

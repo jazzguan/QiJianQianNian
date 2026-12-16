@@ -50,6 +50,7 @@ export const PorcelainReconstructionService = {
     reflectionCut?: number,
     capture?: CaptureEvidence,
     mouth: MouthChoice = 'auto',
+    maxRefineRounds = 0,
   ): Promise<ReconstructTask> {
     const body = new FormData()
     body.append('file', image)
@@ -57,6 +58,7 @@ export const PorcelainReconstructionService = {
     body.append('enableMultiview', String(enableMultiview))
     body.append('shapePrior', shapePrior)
     body.append('mouth', mouth)
+    body.append('maxRefineRounds', String(maxRefineRounds))
     if (reflectionCut !== undefined) body.append('reflectionCut', String(reflectionCut))
     if (capture?.risks.length) body.append('capture_risks', capture.risks.join(','))
     if (engine === 'dgx') for (const [angle, f] of Object.entries(capture?.extraViews ?? {})) {

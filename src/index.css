@@ -59,7 +59,7 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  display: grid;
+  display: none;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom));
   border-top: 1px solid rgba(30, 42, 58, 0.12);
@@ -237,4 +237,62 @@ body {
     var(--color-gold),
     transparent
   );
+}
+
+@media (max-width: 1023px) {
+  .mobile-bottom-nav {
+    display: grid;
+  }
+}
+
+/* ---------- 首页精致化 ---------- */
+.text-shimmer {
+  background: linear-gradient(120deg, var(--color-ink) 0%, var(--color-ink) 40%, var(--color-gold) 50%, var(--color-ink) 60%, var(--color-ink) 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 6s ease-in-out infinite;
+}
+@keyframes shimmer {
+  0%, 100% { background-position: 100% 0; }
+  50% { background-position: 0% 0; }
+}
+.hero-frame {
+  background: radial-gradient(ellipse at 50% 42%, #7a6a57 0%, #4e443a 46%, #2b2620 100%);
+  box-shadow: 0 30px 80px -30px rgba(30, 42, 58, 0.45), inset 0 0 0 1px rgba(243, 233, 216, 0.08);
+}
+.rise {
+  animation: riseIn 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- 工作台玻璃面板（浅色） ---------- */
+.glass {
+  background: rgba(252, 250, 244, 0.78);
+  border: 1px solid rgba(30, 42, 58, 0.1);
+  box-shadow: 0 1px 2px rgba(30, 42, 58, 0.04), 0 12px 32px -16px rgba(30, 42, 58, 0.18);
+  backdrop-filter: blur(10px);
+}
+.glass-gold {
+  border-color: rgba(169, 139, 79, 0.35);
+  box-shadow: 0 0 0 1px rgba(169, 139, 79, 0.12), 0 12px 40px -16px rgba(169, 139, 79, 0.35);
+}
+.scanline::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--color-gold-soft), transparent);
+  box-shadow: 0 0 18px rgba(198, 169, 107, 0.8);
+  animation: scanY 2.4s ease-in-out infinite;
+}
+@keyframes scanY {
+  0% { top: 0%; opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
 }

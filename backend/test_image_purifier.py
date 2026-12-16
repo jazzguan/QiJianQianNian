@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from app.image_purifier import _birefnet_mask, _edit, _foreground, detect_reflection_cut, encode_image, measure_paired_depth
+from app.vision_diagnose import _watermark_boxes
 from app.foreground import model_cache_dir, remove_background
 from app.providers import ProviderHTTPError
 
@@ -111,6 +112,13 @@ class ImagePurifierTest(unittest.TestCase):
         np.testing.assert_array_equal(np.asarray(front.getchannel('A')) > 0, mask)
         self.assertIsNone(cut)
         self.assertTrue(notes)
+
+    def test_watermark_boxes_are_bounded_and_normalized(self):
+        self.assertEqual(_watermark_boxes([
+            [.1, .2, .3, .25], [0, 0, 1, 1], [.4, .4, .3, .8],
+            ['bad', .2, .3, .4], None,
+        ]), [[.1, .2, .3, .25]])
+        self.assertEqual(_watermark_boxes('not-a-list'), [])
 
     @patch.dict(os.environ, {'QJQN_GEMINI_IMAGE_MODEL': 'fixture', 'GEMINI_API_KEY': 'fixture', 'TOKENHUB_API_KEY': ''})
     def test_gemini_retries_only_on_explicit_modality_rejection(self):

@@ -33,6 +33,30 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(text_completion([]), '{}')
                 self.assertEqual(post.call_args.args[0], 'http://127.0.0.1:11439/v1/chat/completions')
 
+    def test_transient_transport_drop_is_retried_but_auth_failure_is_not(self):
+        url = 'https://provider.example/v1/chat/completions'
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        with patch('app.providers.request.build_opener') as build_opener, \
+             patch('app.providers.time.sleep') as sleep, \
+             patch.dict(os.environ, {'ATRIA_MAX_ATTEMPTS': '3'}):
+            opener = build_opener.return_value
+            response = io.BytesIO(b'{"choices": [{"message": {"content": "ok"}}]}')
+            response.__enter__ = lambda self: self
+            response.__exit__ = lambda self, *args: False
+            opener.open.side_effect = [OSError('Remote end closed connection'), response]
+            self.assertEqual(post_json(url, {}, {}, 'k')['choices'][0]['message']['content'], 'ok')
+            self.assertEqual(opener.open.call_count, 2)
+            sleep.assert_called_once()
+        with patch('app.providers.request.build_opener') as build_opener, \
+             patch.dict(os.environ, {'ATRIA_MAX_ATTEMPTS': '3'}):
+            opener = build_opener.return_value
+            opener.open.side_effect = HTTPError(url, 401, 'Unauthorized', headers,
+                                                io.BytesIO(b'{"error": "bad key"}'))
+            with self.assertRaisesRegex(ProviderError, '模型服务返回 401'):
+                post_json(url, {}, {}, 'k')
+            self.assertEqual(opener.open.call_count, 1)
+
     def test_migrated_endpoint_html_error_stays_out_of_user_message(self):
         url = 'https://provider.example/v1/chat/completions'
         headers = Message()

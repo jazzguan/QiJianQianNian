@@ -14,7 +14,7 @@ from .quality import section_width_profile
 
 
 class FrontSurface:
-    def __init__(self, image, mask=None):
+    def __init__(self, image, mask=None, *, balance_lighting=True):
         image = ImageOps.exif_transpose(image).convert("RGB")
         image.thumbnail((1024, 1536))
         mask = segment_photo(image, keep_openings=True) if mask is None else np.asarray(mask, dtype=bool)
@@ -49,7 +49,7 @@ class FrontSurface:
         self.glaze = {'lowTexture': glaze['lowTexture'], 'sideShadow': glaze['sideShadow'],
                       'overheadOpening': bool(glaze['opening'].any())}
         self.neutral_glaze = self.glaze['sideShadow'] or self.glaze['overheadOpening']
-        if self.neutral_glaze and safe.any():
+        if balance_lighting and self.neutral_glaze and safe.any():
             crop, safe = balance_glaze(crop, self.mask, safe, glaze)
         indices = distance_transform_edt(~safe, return_distances=False, return_indices=True)
         colors = (crop[tuple(indices)] if safe.any() else crop).round().astype(np.uint8)

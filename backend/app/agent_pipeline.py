@@ -12,7 +12,7 @@ from PIL import Image
 
 from . import config, storage
 from .front_surface import FrontSurface
-from .image_purifier import _decode, _foreground, cloud_front, encode_image, image_edit_configured, measure_paired_depth, purify, synthesize, view_grid
+from .image_purifier import _decode, _edit, _foreground, cloud_front, encode_image, image_edit_configured, measure_paired_depth, purify, synthesize, view_grid
 from .interactive_refine import normalize_scene, refine_scene, regularize_round_vessel
 from .morphology import measure_profile
 from .providers import ProviderError, provider_status
@@ -139,10 +139,28 @@ def _references(task_id, version, original, diagnosis, engine, multiview, instru
     transport = multiview_transport(engine)
     if engine == 'dgx' and side is None:
         raise ValueError('DGX 需要通过净化的正面和右侧面照片')
-    if side is not None and transport == 'inline' and (multiview or engine == 'dgx'):
-        views = {'right': encode_image(side, 'PNG') if engine == 'dgx' else cloud_front(side)}
-        urls = {'right': diagnosis['sideEvidence']['purifiedUrl']}
-        _trace(task_id, 'multiview', '多视角约束', 39, '正面与 90° 侧面实拍参与出模', version=version, refine=refine)
+    if side is not None and transport in {'inline', 'hosted'} and (multiview or engine == 'dgx'):
+        if transport == 'inline':
+            views = {'right': encode_image(side, 'PNG') if engine == 'dgx' else cloud_front(side)}
+            urls = {'right': diagnosis['sideEvidence']['purifiedUrl']}
+            _trace(task_id, 'multiview', '多视角约束', 39, '正面与 90° 侧面实拍参与出模', version=version, refine=refine)
+        else:
+            try:
+                # TokenHub accepts public Tencent-storage URLs, not this app's /files URL.
+                # Clean the real side photo once and retain its provenance in the trace.
+                edited_side, url = _edit(
+                    '仅清理这张真实瓷器侧面照片的背景、展柜反光和后加水印，保持器形、厚宽比、纹饰、器足和附件完全不变。'
+                    '输出同一侧面的正投影参考图，浅灰纯色背景，禁止改成正面或推断背面。', cloud_front(side))
+                if not url:
+                    raise ProviderError('TokenHub 未返回真实侧图的托管地址')
+                hosted = {'right': url}
+                urls = {'right': _write(task_id, f'{version}.right.jpg', encode_image(edited_side), refine)}
+                _trace(task_id, 'multiview', '多视角约束', 39, '真实 90° 侧图经净化托管后参与出模',
+                       version=version, refine=refine, imageUrl=urls['right'])
+            except ProviderError:
+                hosted = {}
+                _trace(task_id, 'multiview', '多视角约束', 39, '真实侧图托管失败，仅用于厚宽比校准',
+                       version=version, refine=refine)
     elif side_photo is not None:
         pair = diagnosis['sideEvidence']
         reason = f"引擎使用单张正面图出模，侧图用于厚宽比校准（{pair['ratio']:.2f}）" if side is not None else pair['warning']

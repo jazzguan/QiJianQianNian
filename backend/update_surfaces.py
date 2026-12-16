@@ -7,6 +7,7 @@ import trimesh
 from PIL import Image
 from app import config,storage
 from app.catalog_mouths import CATALOG_MOUTHS
+from app.catalog_texture import CATALOG_PALE_GLAZES
 from app.photo_surface import PHOTO_SURFACE_VERSION,collection_surface,photo_surface,apply_photo_texture,export_photo_model,retouch_collection_texture
 
 def main():
@@ -17,6 +18,7 @@ def main():
     scope.add_argument('--catalog-textures',action='store_true',help='更新馆藏纹理和已标注的器口及附件')
     scope.add_argument('--artifact',help='只更新指定馆藏编号')
     scope.add_argument('--retouch-artifact',help='只重做指定馆藏编号的环绕纹理')
+    scope.add_argument('--pale-glazes',action='store_true',help='重做已标注浅色釉器的环绕纹理')
     args=parser.parse_args()
     seed=storage.DATA_DIR/'artifacts.json';media=storage.DATA_DIR/'images'
     if not args.uploaded_only:
@@ -24,9 +26,10 @@ def main():
         target = args.artifact or args.retouch_artifact
         if target and not any(item['id']==target for item in items):
             parser.error(f'找不到馆藏：{target}')
-        update = retouch_collection_texture if args.retouch_artifact else collection_surface
+        update = retouch_collection_texture if args.retouch_artifact or args.pale_glazes else collection_surface
         for i,item in enumerate(items):
             if target and item['id']!=target:continue
+            if args.pale_glazes and item['id'] not in CATALOG_PALE_GLAZES:continue
             if args.catalog_textures and item['id'] not in CATALOG_MOUTHS:
                 if item.get('textureProjection', {}).get('geometry') == 'front-silhouette':
                     continue
@@ -37,7 +40,7 @@ def main():
         temporary=seed.with_suffix('.json.building')
         temporary.write_text(json.dumps(items,ensure_ascii=False,indent=2),encoding='utf-8')
         temporary.replace(seed)
-    if args.collection_only or args.catalog_textures or args.artifact or args.retouch_artifact:
+    if args.collection_only or args.catalog_textures or args.artifact or args.retouch_artifact or args.pale_glazes:
         return
     processed={}
     for database in [Path(storage.DB_PATH),Path(config.BASE_DIR)/'cache'/'smoke.sqlite3']:

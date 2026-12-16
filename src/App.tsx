@@ -4,6 +4,7 @@ import Navbar from "./components/Navbar";
 import { PorcelainModelManagerProvider } from "./stores/PorcelainModelManager";
 import Home from "./pages/Home";
 import Reconstruction from "./pages/Reconstruction";
+import AgentStudio from "./pages/Reconstruction/AgentStudio";
 import Multiview from "./pages/Multiview";
 import TimelinePage from "./pages/Timeline";
 import Comparison from "./pages/Comparison";
@@ -50,6 +51,7 @@ export default function App() {
             <Route element={<Layout />}>
               <Route path="/" element={<Home />} />
               <Route path="/reconstruction" element={<Reconstruction />} />
+              <Route path="/studio" element={<AgentStudio />} />
               <Route path="/multiview" element={<Multiview />} />
               <Route path="/timeline" element={<TimelinePage />} />
               <Route path="/comparison" element={<Comparison />} />

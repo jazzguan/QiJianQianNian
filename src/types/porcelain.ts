@@ -215,6 +215,7 @@ export interface AgentDiagnosis {
   depthRatio: number | null
   attachments: string[]
   regions: string[]
+  watermarkBoxes?: [number, number, number, number][]
   hasReflection: boolean | null
   hasWatermark: boolean | null
   hasSpecularGlare: boolean | null
@@ -270,6 +271,15 @@ export interface AgentVersion {
     score: number
     geometryScore: number
     visualScore: number | null
+    dimensions?: {
+      shapeScore: number
+      thicknessScore: number | null
+      decorationScore: number
+      photoEvidenceScore: number
+      decorationBasis: 'texture-geometry' | 'texture-vision'
+      photoEvidenceBasis: 'photo-geometry' | 'photo-vision'
+      thicknessNote: string | null
+    }
     basis: 'geometry' | 'geometry-vision'
     critical: boolean
     defects: string[]

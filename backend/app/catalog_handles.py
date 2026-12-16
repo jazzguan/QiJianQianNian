@@ -79,6 +79,7 @@ CATALOG_HANDLES = {
         'keep_photo_openings': True,
     },
     'cma-93946': {
+        'plain_glaze_texture': True,
         'shoulder': ((186, 264, 414), (206, 269, 409), (230, 270, 406),
                      (260, 270, 405), (282, 267, 407), (305, 264, 409),
                      (327, 259, 414), (348, 255, 419)),
@@ -116,12 +117,12 @@ def polygon_mask(points, shape, left, top, step=1):
     return np.array(mask)
 
 
-def prepare_catalog_surface(image, spec):
+def prepare_catalog_surface(image, spec, *, balance_lighting=True):
     from .front_surface import FrontSurface
     from .photo_surface import segment_photo
 
     if not spec or 'foot' not in spec:
-        return FrontSurface(image)
+        return FrontSurface(image, balance_lighting=balance_lighting)
     # Recover the shadowed ceramic above the foot using its photographed contour.
     image = ImageOps.exif_transpose(image).convert('RGB')
     image.thumbnail((1024, 1536))
@@ -129,7 +130,7 @@ def prepare_catalog_surface(image, spec):
     row, left, right = np.asarray(spec['foot']).T
     outline = list(zip(left, row)) + list(zip(right[::-1], row[::-1]))
     mask |= polygon_mask(outline, mask.shape, 0, 0)
-    return FrontSurface(image, mask)
+    return FrontSurface(image, mask, balance_lighting=balance_lighting)
 
 
 def build_catalog_handle_mesh(surface, spec, mouth):

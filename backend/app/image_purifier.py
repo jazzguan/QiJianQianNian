@@ -291,10 +291,13 @@ def purify(original, diagnosis, *, cloud=False, instruction=None, manual_cut=Non
     except ValueError as exc:
         local_error = exc
         cut = None
-    if can_edit and (defects or instruction):
+    if can_edit:
+        defect_text = '、'.join(defects) if defects else '仅移除明确可见的后加水印、桌面倒影或展柜反光；没有这些干扰时保持原图'
+        boxes = diagnosis.get('watermarkBoxes') or []
+        location_text = f' 水印归一化位置框：{boxes}。' if boxes else ''
         prompt = ('生成一张同一件瓷器的标准正视修复参考图，浅灰纯色背景，完整保留器足、口沿、附件开孔和原图纹饰。'
                   '移除下列干扰，禁止补画原图清楚展示的纹饰或铭文，输出一张完整器物图。'
-                  f'干扰：{defects}。位置：{diagnosis["regions"]}。')
+                  f'干扰：{defect_text}。位置：{diagnosis["regions"]}。{location_text}')
         if instruction:
             prompt += f'定向修改要求：{instruction}'
         try:
@@ -312,6 +315,8 @@ def purify(original, diagnosis, *, cloud=False, instruction=None, manual_cut=Non
             warnings.append('编辑图无法提取器物，改用原照片前景')
     if local_error is not None:
         raise local_error
+    if diagnosis.get('hasWatermark') and not can_edit:
+        warnings.append('为避免涂抹瓷器纹饰，本地未强行去除水印；可配置图像编辑 API 完成净化')
     return front, method, False, warnings, cut
 
 

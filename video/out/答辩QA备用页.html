@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>器见千年 · 答辩 Q&A 备用页</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<style>
+  :root{
+    --ink:#0B0E13; --ink2:#11151C; --gold:#C9A227; --goldsoft:#E3C766;
+    --celadon:#7FA8A0; --moon:#F2EFE9; --dim:#9AA0A8; --faint:#5A6068;
+    --line:rgba(201,162,39,.28);
+    --serif:'Noto Serif SC','Songti SC',serif;
+    --sans:'Noto Sans SC','Microsoft YaHei',sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:var(--ink);color:var(--moon);font-family:var(--sans);overflow:hidden}
+  #deck{position:fixed;inset:0}
+  .slide{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;
+    padding:7vh 9vw;background:radial-gradient(120% 90% at 50% 32%,var(--ink2) 0%,var(--ink) 72%);}
+  .slide.active{display:flex;animation:fade .5s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+  .slide::after{content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(115% 100% at 50% 50%,transparent 55%,rgba(0,0,0,.55) 100%)}
+  .kicker{font-family:var(--sans);font-size:clamp(13px,1.5vw,20px);letter-spacing:.5em;color:var(--gold);font-weight:500;text-transform:uppercase;margin-bottom:2.2vh}
+  h1{font-family:var(--serif);font-weight:900;font-size:clamp(34px,5.4vw,82px);line-height:1.14;letter-spacing:.04em}
+  h2{font-family:var(--serif);font-weight:900;font-size:clamp(26px,3.6vw,52px);line-height:1.2;letter-spacing:.03em;margin-bottom:3vh}
+  .q{color:var(--goldsoft)}
+  .en{font-family:Georgia,serif;font-style:italic;color:var(--faint);font-size:clamp(15px,1.8vw,26px);margin-top:1.6vh}
+  .rule{width:120px;height:2px;background:linear-gradient(90deg,transparent,var(--gold),transparent);margin:3vh 0}
+  .body{font-size:clamp(16px,1.9vw,27px);line-height:1.85;color:var(--moon);font-weight:300;max-width:62ch}
+  .body b{color:var(--goldsoft);font-weight:700}
+  .body .cel{color:var(--celadon)}
+  ul{list-style:none;margin-top:1vh}
+  li{position:relative;padding-left:1.6em;margin-bottom:1.5vh;font-size:clamp(15px,1.8vw,25px);line-height:1.7;color:var(--moon);font-weight:300}
+  li::before{content:"";position:absolute;left:0;top:.62em;width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px var(--gold)}
+  li b{color:var(--goldsoft);font-weight:700}
+  .tag{display:inline-block;font-size:.72em;letter-spacing:.2em;color:var(--celadon);border:1px solid var(--line);border-radius:6px;padding:.2em .7em;margin-bottom:2vh}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:2.4vh 3vw;margin-top:1vh}
+  .card{border:1px solid var(--line);border-radius:12px;background:rgba(17,21,28,.6);padding:2.4vh 1.6vw}
+  .card .n{font-family:var(--serif);font-weight:900;font-size:clamp(28px,3.4vw,52px);color:var(--goldsoft);line-height:1}
+  .card .l{font-size:clamp(13px,1.4vw,20px);color:var(--dim);margin-top:1vh;font-weight:300}
+  .honest{border-left:3px solid var(--celadon);padding-left:1.2em;color:var(--celadon)}
+  table{border-collapse:collapse;width:100%;margin-top:1vh;font-size:clamp(13px,1.5vw,21px)}
+  th,td{text-align:left;padding:1.1vh 1vw;border-bottom:1px solid rgba(255,255,255,.08)}
+  th{color:var(--gold);font-weight:700;font-family:var(--serif)}
+  td{color:var(--moon);font-weight:300}
+  td b{color:var(--goldsoft)}
+  .team{display:flex;gap:2.4vw;flex-wrap:wrap;margin-top:2vh}
+  .team span{font-family:var(--serif);font-weight:700;font-size:clamp(20px,2.6vw,38px);letter-spacing:.1em}
+  /* chrome */
+  #bar{position:fixed;top:0;left:0;height:3px;background:linear-gradient(90deg,var(--gold),var(--goldsoft));z-index:50;transition:width .4s ease;box-shadow:0 0 12px var(--gold)}
+  #hud{position:fixed;bottom:2.4vh;right:3vw;z-index:50;font-size:14px;color:var(--faint);letter-spacing:.2em;font-family:var(--sans)}
+  #hint{position:fixed;bottom:2.4vh;left:3vw;z-index:50;font-size:13px;color:var(--faint);letter-spacing:.12em}
+  .nav{position:fixed;top:0;bottom:0;width:18vw;z-index:40;cursor:pointer}
+  #prev{left:0}#next{right:0}
+  .cover h1{font-size:clamp(46px,8vw,128px)}
+  .small{font-size:clamp(13px,1.5vw,20px);color:var(--dim);font-weight:300;line-height:1.7}
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<div id="deck">
+
+  <!-- 0 封面 -->
+  <section class="slide cover active">
+    <div class="kicker">AI 应用与实践 · 课程结题 · 答辩备用</div>
+    <h1>器见千年</h1>
+    <div class="en">QIJIAN QIANNIAN · Q&amp;A Backup Deck</div>
+    <div class="rule"></div>
+    <p class="body">评委提问时切到对应页。<b>诚实口径</b>已单独标注，图形学方向的问题不夸大。</p>
+    <div class="team"><span>管锦泽</span><span>张展华</span><span>赵佳政</span><span>张汇智</span></div>
+    <p class="small" style="margin-top:3vh">← / → 或空格翻页 · 点击左右区域亦可</p>
+  </section>
+
+  <!-- 1 -->
+  <section class="slide">
+    <div class="kicker">Q1 · 技术选型</div>
+    <h2 class="q">三维重建用了什么？为什么不全靠大模型？</h2>
+    <ul>
+      <li><b>三轨重建</b>：测量轨（照片轮廓旋转体，可量测）· 照片轨（照片投影纹理）· 高精轨（Hunyuan3D / TripoSR 等外部引擎）。</li>
+      <li><b>七步 Agent 流水线</b>：诊断 → 净化 → 多视角 → 生成 → 评审 → 重试 → 精修，评审不达标自动返工。</li>
+      <li>本地仅 <b>8GB 显存</b>，单引擎驻留、用完即释放（_release_others），按需调度而非堆模型。</li>
+      <li>大模型负责<b>视觉诊断与讲解</b>，几何精度交给<b>可复算的测量</b>——各取所长。</li>
+    </ul>
+  </section>
+
+  <!-- 2 -->
+  <section class="slide">
+    <div class="kicker">Q2 · 量化验证</div>
+    <h2 class="q">怎么证明重建是「准」的？</h2>
+    <div class="grid">
+      <div class="card"><div class="n">3.80%</div><div class="l">腹径 MAPE · 中位 2.86% · ≤5% 占 79%（14 件）</div></div>
+      <div class="card"><div class="n">5 维</div><div class="l">结构30 / 轮廓30 / 纹理15 / 证据15 / 经济10</div></div>
+      <div class="card"><div class="n">94.2</div><div class="l">测量轨总分 · Hunyuan 78.3 · TripoSR 60.8</div></div>
+      <div class="card"><div class="n">98 + 56</div><div class="l">本机回归项 + DGX 回归项，指标可复算</div></div>
+    </div>
+    <p class="body" style="margin-top:2.4vh">不靠肉眼「像不像」，而是<b>腹径误差 + IoU + 五维评分</b>三重客观度量。</p>
+  </section>
+
+  <!-- 3 -->
+  <section class="slide">
+    <div class="kicker">Q3 · 诚实口径</div>
+    <h2 class="q">测量轨 IoU≈0.99，是不是比别人准？</h2>
+    <p class="body honest">不是。测量轨由照片轮廓旋转生成，与自身轮廓的 IoU 天然接近 1，这是<b>构造性优势</b>，不能据此宣称「比 Hunyuan 准」。</p>
+    <ul style="margin-top:2vh">
+      <li>跨引擎比较应看<b>腹径 MAPE</b> 与<b>五维总分</b>，而非自比 IoU。</li>
+      <li>我们据此把质量评分拆成五个独立维度，避免单一指标误导。</li>
+    </ul>
+  </section>
+
+  <!-- 4 -->
+  <section class="slide">
+    <div class="kicker">Q4 · 检索创新</div>
+    <h2 class="q">器型指纹怎么做到 36 毫秒？</h2>
+    <div class="grid">
+      <div class="card"><div class="n">36ms</div><div class="l">检索耗时 · 原 1224ms · 提速约 34×</div></div>
+      <div class="card"><div class="n">90% / 85%</div><div class="l">Top-1 命中（馆藏 / 照片）· Top-3 95%</div></div>
+    </div>
+    <ul style="margin-top:2.4vh">
+      <li><b>14 维几何指纹</b> + Fisher 判别权重 + 双表征，预计算索引。</li>
+      <li>把「逐件比对」变成「向量近邻」，毫秒级认出器型。</li>
+    </ul>
+  </section>
+
+  <!-- 5 -->
+  <section class="slide">
+    <div class="kicker">Q5 · 幻觉控制</div>
+    <h2 class="q">AI 讲解会不会一本正经地胡说？</h2>
+    <ul>
+      <li>馆藏问答<b>据馆藏资料检索作答</b>，部位讲解可预生成缓存，点击即出。</li>
+      <li>上传器物只据<b>图像观察</b>：照片没拍到的部位直说「照片未展示」，不补猜。</li>
+      <li>明确<b>不推断年代、窑口、真伪、价格</b>；无 API key 时降级为本地检索，不谎称大模型驱动。</li>
+    </ul>
+  </section>
+
+  <!-- 6 -->
+  <section class="slide">
+    <div class="kicker">Q6 · 诚实口径</div>
+    <h2 class="q">单张照片能不能断代？</h2>
+    <p class="body honest">不能。实测朝代 Top-1 仅 <b>25%</b>，单图形制不足以断代。</p>
+    <ul style="margin-top:2vh">
+      <li>时间轴定位为<b>「形态演变观察」</b>，不是鉴定工具。</li>
+      <li>年代只能给基于器形/釉色的<b>大致范围推测</b>，并附推断依据。</li>
+    </ul>
+  </section>
+
+  <!-- 7 -->
+  <section class="slide">
+    <div class="kicker">Q7 · 工程优化</div>
+    <h2 class="q">减面 73% 会不会破坏形状？</h2>
+    <div class="grid">
+      <div class="card"><div class="n">451,386 → 120,000</div><div class="l">面数 · 拓扑保护减面</div></div>
+      <div class="card"><div class="n">35.9 → 100</div><div class="l">经济分 · 总分 71.7 → 78.3</div></div>
+    </div>
+    <p class="body" style="margin-top:2.4vh">IoU 仅从 <b>0.9242 → 0.9148</b>（降 0.009），形状几乎不变，加载与渲染大幅减负。</p>
+  </section>
+
+  <!-- 8 -->
+  <section class="slide">
+    <div class="kicker">Q8 · 踩坑与解决</div>
+    <h2 class="q">开发中最大的坑是什么？</h2>
+    <ul>
+      <li><b>修了一个「让数字变好看」的 bug</b>：画布裁剪掩盖 IoU 虚高 0.7518，真实仅 0.4141；用 test_wrong_shape_lowers_iou 抓出并修正评测。</li>
+      <li><b>8GB 显存</b>：单引擎驻留 + 用完释放，避免多模型同时爆显存。</li>
+      <li><b>纹理评分偏低</b>：改为按面积加权，30 → 82 分，更反映真实覆盖。</li>
+      <li><b>Meshroom 中文路径</b>崩溃：改用英文临时目录中转。</li>
+    </ul>
+  </section>
+
+  <!-- 9 -->
+  <section class="slide">
+    <div class="kicker">Q9 · 诚实口径</div>
+    <h2 class="q">馆藏 GLB 是数字孪生吗？水密吗？</h2>
+    <ul>
+      <li class="honest">馆藏模型由<b>照片轮廓 + 背面镜像推断</b>生成，<b>不是实测数字孪生</b>。</li>
+      <li class="honest"><b>几何水密 ≠ 索引水密</b>：UV 接缝会复制顶点，看起来「有缝」但不是洞。</li>
+      <li class="honest">单图<b>绝对尺寸按器型推测</b>，归一化通高 30 用于相对比例比较。</li>
+      <li>DGX 的 98.1 分是<b>系统工程评分</b>，不是还原准确率。</li>
+    </ul>
+  </section>
+
+  <!-- 10 -->
+  <section class="slide">
+    <div class="kicker">数据弹药 · 团队</div>
+    <h2>关键指标一览</h2>
+    <table>
+      <tr><th>指标</th><th>数值</th><th>说明</th></tr>
+      <tr><td>腹径 MAPE</td><td><b>3.80%</b></td><td>中位 2.86%，≤5% 占 79%</td></tr>
+      <tr><td>指纹检索</td><td><b>36ms / Top-1 90%</b></td><td>14 维 + Fisher 权重</td></tr>
+      <tr><td>质量评分</td><td><b>94.2 / 78.3 / 60.8</b></td><td>测量轨 / Hunyuan / TripoSR</td></tr>
+      <tr><td>拓扑减面</td><td><b>451k → 120k</b></td><td>IoU 0.924 → 0.915</td></tr>
+      <tr><td>Hunyuan 显存</td><td><b>4.08GB</b></td><td>推理 26–30s，冷启动 212s</td></tr>
+      <tr><td>馆藏 / 学习任务</td><td><b>20 件 / 63 道</b></td><td>唐宋元明清各 4 件 · Cleveland CC0</td></tr>
+    </table>
+    <div class="team" style="margin-top:3vh"><span>管锦泽</span><span>张展华</span><span>赵佳政</span><span>张汇智</span></div>
+    <p class="small" style="margin-top:1.6vh">谢谢各位老师 · 让千年，被看见。</p>
+  </section>
+
+</div>
+<div id="prev" class="nav"></div>
+<div id="next" class="nav"></div>
+<div id="hint">器见千年 · 答辩备用</div>
+<div id="hud"></div>
+<script>
+  var slides=[].slice.call(document.querySelectorAll('.slide'));
+  var i=0;
+  function show(n){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach(function(s,k){s.classList.toggle('active',k===i);});
+    document.getElementById('bar').style.width=((i+1)/slides.length*100)+'%';
+    document.getElementById('hud').textContent=(i+1)+' / '+slides.length;
+    if(history.replaceState)history.replaceState(null,'','#'+(i+1));
+  }
+  function next(){show(i+1);} function prev(){show(i-1);}
+  document.getElementById('next').addEventListener('click',next);
+  document.getElementById('prev').addEventListener('click',prev);
+  document.addEventListener('keydown',function(e){
+    if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown'){e.preventDefault();next();}
+    else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();prev();}
+    else if(e.key==='Home'){show(0);} else if(e.key==='End'){show(slides.length-1);}
+  });
+  var h=parseInt((location.hash||'').replace('#',''),10);
+  show(isNaN(h)?0:h-1);
+</script>
+</body>
+</html>

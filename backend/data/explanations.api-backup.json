@@ -1,0 +1,928 @@
+{
+ "cma-111799": {
+  "vision": {
+   "category": "罐",
+   "type": "浅青灰色釉短颈带耳罐",
+   "features": [
+    "口部呈圆形，口沿较平",
+    "颈部短而直",
+    "肩部圆阔，附有环状耳",
+    "腹部鼓圆，下腹逐渐收窄",
+    "底部较窄，足部略向外展"
+   ],
+   "decorationFeatures": [
+    "通体呈浅青灰色",
+    "釉面可见细密网状裂纹",
+    "腹部可见浅淡的斜向线纹",
+    "表面散见深色小斑点",
+    "底足处呈褐灰色，与器身颜色有别"
+   ],
+   "note": "图中为一件带耳罐状器物，口部未见盖，口沿局部有深色不规则痕迹；仅依据可见外观描述。",
+   "model": "gpt-5.6-luna"
+  },
+  "foot": {
+   "formDescription": "【图像观察】从图像看，器口较平、颈短直，带耳的器身鼓圆而下收；器足较窄，略向外展，底足处呈褐灰色，与器身浅青灰色有别。现有图像描述不足以确认足底结构及是否露胎；器表另见细密网状裂纹与浅淡线纹。\n\n【馆藏资料】所给资料未记载这件罐的器足形制、足底施釉或修足工艺。[1]仅记中国唐代、约七世纪中叶、施釉炻器；[4]记唐代七世纪晚期至八世纪、陶器，均无器足细节，不能仅凭外观确定对应哪条记录。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:49:19+00:00"
+  },
+  "mouth": {
+   "formDescription": "【图像观察】从图像看，器口呈圆形，口沿较平，局部可见深色不规则痕迹，口部未见盖；这些痕迹的成因仅凭图像不能确定。其余部位简述：短直颈，圆鼓器身施浅青灰色釉，底部较窄、足略外展，釉面可见细密网状裂纹及浅淡斜线纹。\n\n【馆藏资料】所给资料均未具体描述器口，口径、唇沿做法等细节，馆藏资料未记载。[1]记载的是中国唐代、约7世纪中叶的施釉炻器罐，具体窑口未载；尚不能仅凭上述外观确定眼前器物即为该藏品。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:49:26+00:00"
+  },
+  "neck": {
+   "formDescription": "【图像观察】从图像看，口部圆、口沿较平；器颈短而直，呈浅青灰色，颈部未见明确的独立纹饰。其下肩腹圆鼓、肩附环状耳，底足较窄略外展，器表可见细密网状裂纹及浅淡线纹。\n\n【馆藏资料】所给资料均未专门描述器颈，其尺寸、成形方式及局部施釉工艺，馆藏资料未记载。[1]记载的是中国唐代、约7世纪中叶的施釉炻器罐，但缺乏依据确认与图中器物对应，不能据此确定此器颈的年代或产地。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:49:33+00:00"
+  },
+  "decoration": {
+   "formDescription": "【图像观察】从图像看，器口圆、沿较平，颈短直，肩附环状耳，腹鼓而下收，足略外展。纹饰区域以浅青灰色釉面为底，可见细密网状裂纹，腹部有浅淡斜向线纹，表面散见深色小斑点；这些线纹是否为有意装饰，仅凭图像不能确定。\n\n【馆藏资料】[1]记载此罐为中国唐代、约7世纪中叶的施釉炻器，纹饰的题材、布局及制作方法，馆藏资料未记载。[2]的云肩凤纹与[3]的暗花属于其他器物，不能移用于此罐。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:49:37+00:00"
+  },
+  "body": {
+   "formDescription": "【图像观察】从图像看，口沿较平、颈短直；器身肩部圆阔并附环状耳，腹部鼓圆，下腹逐渐收窄；底部较窄，足略外展。器身呈浅青灰色，釉面可见细密网状裂纹，腹部有浅淡斜向线纹，表面散见深色小斑点；这些线纹是否属于有意装饰，仅凭图像不能确定。\n\n【馆藏资料】[1]记载的是中国唐代、约7世纪中叶的施釉炻器罐，但器身轮廓、裂纹、斜线及斑点等细节，馆藏资料未记载。现有信息不足以确认图中罐对应哪条馆藏记录，不能将[2]的模制拼接、甜白釉或[3]的青花纹饰套用于此器。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:49:43+00:00"
+  }
+ },
+ "cma-119577": {
+  "vision": {
+   "category": "其他",
+   "type": "绿釉贴塑短流壶形器",
+   "features": [
+    "口沿外撇，颈部较短",
+    "肩部圆鼓",
+    "腹部饱满，下腹渐收",
+    "一侧伸出斜向上的短流",
+    "底部较窄"
+   ],
+   "decorationFeatures": [
+    "器表以绿色釉色为主",
+    "肩部有多处凸起的贴塑纹饰",
+    "贴塑纹饰呈黄褐、乳白与绿色相间",
+    "颈肩交界处有数道横向弦纹",
+    "腹部可见纵向流釉痕，底部附近有浅色斑驳区域"
+   ],
+   "note": "图中器物具有短流，当前视角未见明确执柄；肩部贴塑纹样较复杂，具体题材仅凭此图难以确定。",
+   "model": "gpt-5.6-luna"
+  },
+  "foot": {
+   "formDescription": "【图像观察】从图像看，器口外撇、颈短，器身圆鼓而下腹渐收；器足所在的底部较窄，但足缘与底面未清楚呈现，无法确认是圈足还是平底。底部附近可见浅色斑驳，不能据此认定为露胎或足部磨损；器表以绿釉为主，肩部有贴塑装饰。\n\n【馆藏资料】所列两件唐代《罐》分别记为陶器[1]和施釉炻器[4]，均未提供器足形制、足底施釉或修足工艺信息，即“馆藏资料未记载”。[2]所述“近底部图案化花瓣纹”属于另一件白釉暗花罐，不能移用于当前器物。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:01+00:00"
+  },
+  "mouth": {
+   "formDescription": "【图像观察】从图像看，器口口沿向外撇；现有观察不足以确定口沿厚薄、口部是否正圆及有无缺损。\n\n【馆藏资料】所列罐类资料均未描述器口，其尺寸、修整及施釉方式，馆藏资料未记载。[1][4]分别记为唐代中国陶器、施釉炻器，但仅凭当前图像不能确定对应哪条记录。\n\n其他部位从图像看，颈短、器身圆鼓而下收、底部较窄，器表以绿釉为主，肩部可见凸起贴塑纹饰。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:06+00:00"
+  },
+  "neck": {
+   "formDescription": "【图像观察】从图像看，器口外撇；器颈较短，颈肩交界处可见数道横向弦纹，表面以绿色釉色为主。器身圆鼓、下部渐收，底部较窄，肩部可见凸起贴塑，具体题材难以确定。\n\n【馆藏资料】所列资料均未专门描述器颈，其尺寸、成型及装饰工艺，馆藏资料未记载。[1]记为中国唐代陶器，[4]记为中国唐代施釉炻器；目前缺少对应依据，不能确定眼前器物属于哪条记录，也不能将其他罐的工艺套用于此器颈。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:11+00:00"
+  },
+  "decoration": {
+   "formDescription": "【图像观察】从图像看，器口外撇、颈短，器身圆鼓而下收，底部较窄，器足形制不清。纹饰区域以肩部多处凸起贴塑为主，黄褐、乳白与绿色相间，具体题材难以辨认；颈肩交界可见数道横向弦纹。器表以绿釉为主，腹部有纵向流釉痕，近底处见浅色斑驳。\n\n【馆藏资料】[1]记为中国唐代陶器，年代为7世纪晚期至8世纪；具体产地、贴塑题材及制作工艺，馆藏资料未记载。[4]另记一件唐代施釉炻器，也未述纹饰。现有信息不足以确认对应哪件，不能将[2]的云肩凤纹或[3]的暗花移用于此器。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:17+00:00"
+  },
+  "body": {
+   "formDescription": "【图像观察】从图像看，口沿外撇、颈短；器身肩部圆鼓，腹部饱满，下腹渐收，一侧伸出斜向上的短流；底部较窄。器身以绿釉为主，腹部可见纵向流釉痕；肩部有黄褐、乳白与绿色相间的凸起贴塑，具体题材难以确定。\n\n【馆藏资料】现有资料尚不能确定本件对应哪条记录。[1]记为中国唐代陶器罐，[4]记为中国唐代施釉炻器罐；两条均未记载器身造型、贴塑题材及具体窑口。[2]的模制拼接、[3]的青花纹饰属于其他器物，不能移用于本件。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.44",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:23+00:00"
+  }
+ },
+ "cma-119681": {
+  "vision": {
+   "category": "梅瓶",
+   "type": "白地褐色花卉纹小口短颈梅瓶",
+   "features": [
+    "口部较小，口沿略厚",
+    "颈部短而直",
+    "肩部宽圆",
+    "腹部上宽下收",
+    "底部较窄，近底处略外展"
+   ],
+   "decorationFeatures": [
+    "整体呈乳白色底，配褐色纹饰",
+    "腹部可见大型多瓣花卉纹",
+    "花卉周围饰卷曲枝叶纹",
+    "肩部饰放射状细长瓣纹",
+    "近底部饰纵向条瓣状纹"
+   ],
+   "note": "图中器物完整外形可见，表面纹饰较密，口沿颜色较深；底面及内部未展示。器型分类依据可见轮廓，不代表确定的馆藏身份。",
+   "model": "gpt-5.6-luna"
+  },
+  "foot": {
+   "formDescription": "【图像观察】从图像看，此瓶口小、沿略厚，颈短直，肩宽圆，腹部上宽下收。器足所在的底部较窄，近底处轮廓略向外展；底面未展示，无法确认足圈形制、足底施釉或露胎情况。通体呈乳白底配褐色花卉、枝叶纹，近底处可见纵向条瓣状纹。\n\n【馆藏资料】本件资料未记载器足形制、修足方式及足底施釉情况。资料[1]记为中国北宋磁州窑作品，年代标注为1100年代，材质为浅黄褐色炻器，采用刻花化妆土釉下装饰；这些是整器信息，不能据此确定器足细节。",
+   "sources": [
+    {
+     "title": "Meiping Vase:  Cizhou Ware",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.52",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping (Plum Blossom) Vase",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1986.245",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Vase (Meiping) with Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1980.186",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:50+00:00"
+  },
+  "mouth": {
+   "formDescription": "【图像观察】从图像看，器口较小，口沿略厚，颜色较深；图中未展示口内，无法说明内部形态。其余部位简述：颈短直，器身肩部宽圆、腹部下收，足部轮廓较窄且近底略外展，乳白色底上可见褐色花卉与卷枝叶纹。\n\n【馆藏资料】器口的具体形制、尺寸及施釉情况，馆藏资料未记载。[1]将此器记为中国北宋（960—1127）磁州窑梅瓶，年代标注为1100年代，材质为浅黄褐色炻器，采用刻花化妆土釉下装饰。[1]",
+   "sources": [
+    {
+     "title": "Meiping Vase:  Cizhou Ware",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.52",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping (Plum Blossom) Vase",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1986.245",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Vase (Meiping) with Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1980.186",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:50:56+00:00"
+  },
+  "neck": {
+   "formDescription": "【图像观察】从图像看，器口较小、口沿略厚且颜色较深；器颈短而直，轮廓较简洁。其余部分肩宽圆、腹部下收，底部较窄，表面呈乳白色底配褐色花卉、卷枝及瓣状纹饰。\n\n【馆藏资料】器颈的具体形制、尺寸及局部工艺，馆藏资料未记载。[1]将此器列为中国北宋（960—1127）磁州窑梅瓶，年代标作1100年代，材质为浅黄褐色炻器，采用刻花化妆土釉下装饰；这些是整器资料，不能据此确定器颈的具体施饰方式。",
+   "sources": [
+    {
+     "title": "Meiping Vase:  Cizhou Ware",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.52",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping (Plum Blossom) Vase",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1986.245",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Vase (Meiping) with Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1980.186",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:51:02+00:00"
+  },
+  "decoration": {
+   "formDescription": "【图像观察】从图像看，纹饰主要集中在腹部及肩、近底部：乳白色地上可见褐色大型多瓣花卉，周围配卷曲枝叶；肩部似饰放射状细长瓣纹，近底部似有纵向条瓣纹。器口较小、短直颈、肩宽圆，腹部下收，底部较窄并略外展；底面及器内未展示。\n\n【馆藏资料】与纹饰区域相关的馆藏记录显示，磁州窑梅瓶可采用刻花化妆土釉下装饰[1]，或施化妆土后作釉下彩绘[2]。资料未记载本图所见具体花卉名称、纹样分区及肩部、近底部纹饰细节。",
+   "sources": [
+    {
+     "title": "Meiping Vase:  Cizhou Ware",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.52",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping (Plum Blossom) Vase",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1986.245",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Vase (Meiping) with Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1980.186",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:51:20+00:00"
+  },
+  "body": {
+   "formDescription": "【图像观察】从图像看，器口小、沿略厚，颈短直；器身肩部宽圆，腹部上宽下收，表面呈乳白色底，配褐色纹饰；底部较窄，近底略外展，底面未展示。纹饰以腹部大型多瓣花卉及卷曲枝叶最醒目，肩部有放射状细长瓣纹，近底有纵向条瓣状纹。\n\n【馆藏资料】本件记为中国北宋、12世纪磁州窑器，材质为浅黄褐色炻器，采用刻花化妆土釉下装饰[1]，可补充理解器身的胎质与装饰工艺。腹部花卉的具体名称及寓意，馆藏资料未记载。",
+   "sources": [
+    {
+     "title": "Meiping Vase:  Cizhou Ware",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1940.52",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping (Plum Blossom) Vase",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1986.245",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Vase (Meiping) with Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1980.186",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:51:26+00:00"
+  }
+ },
+ "cma-122443": {
+  "vision": {
+   "category": "梅瓶",
+   "type": "深蓝釉地花卉纹梅瓶式器",
+   "features": [
+    "口部较小，口沿外撇",
+    "颈部短而内收",
+    "肩部宽圆",
+    "腹部修长，向下渐收",
+    "底部略向外展"
+   ],
+   "decorationFeatures": [
+    "通体以深蓝色为底色",
+    "腹部饰白色花朵及青绿色枝叶纹",
+    "花叶纹轮廓清晰，呈浅浮雕状",
+    "肩部环饰如意云头状纹带",
+    "近底部饰竖向分格及卷曲纹样"
+   ],
+   "note": "图中器物呈小口、短颈、丰肩、下腹收束的梅瓶式轮廓；可见花卉、枝叶及上下纹带装饰，具体身份无法仅凭图片确定。",
+   "model": "gpt-5.6-luna"
+  },
+  "foot": {
+   "formDescription": "【图像观察】从图像看，器足位于瓶体下端，底部略向外展；足部可见深蓝釉地，近底处饰竖向分格及卷曲纹样，轮廓与纹饰呈浅浮雕感，但足底具体形制、圈足内外径及落款不可由图像确定。器口较小、短颈内收，丰肩，腹部修长下收，通体饰白色莲花、青绿色枝叶及如意云纹。\n\n【馆藏资料】馆藏资料称，此瓶为中国江西景德镇窑明代晚期珐华器，采用泥浆挤塑凸起轮廓、轮廓内填施彩釉的工艺，装饰主题包括莲花、水波纹和如意形云纹[1]。资料未记载器足的具体形制、纹饰或底部情况。",
+   "sources": [
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping Vase with carved Dragon Motif",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.189",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Meiping  Vase with Cloud Collars and Peony Sprays",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1964.167",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Meiping (Prunus) Vase with Dragons in Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1989.314",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:52:06+00:00"
+  },
+  "mouth": {
+   "formDescription": "【图像观察】从图像看，器口较小，口沿向外撇；口沿厚薄、内壁及口部施釉情况，现有图像描述不足以确认。\n\n【馆藏资料】这件梅瓶的器口尺寸、口沿形制及制作细节，馆藏资料未记载。[1] 资料将整器定为明代15世纪晚期、景德镇窑多色釉瓷，采用珐华工艺。[1]\n\n其余部位从图像看，依次为短而内收的颈、丰肩而下腹渐收的器身、略向外展的底部，以及深蓝地上的花叶与上下纹带；馆藏确认纹饰包含莲花、水波和肩部如意形云纹。[1]",
+   "sources": [
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping Vase with carved Dragon Motif",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.189",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Meiping  Vase with Cloud Collars and Peony Sprays",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1964.167",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Meiping (Prunus) Vase with Dragons in Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1989.314",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:52:18+00:00"
+  },
+  "neck": {
+   "formDescription": "【图像观察】从图像看，器口较小、口沿外撇；器颈短而内收，颈段显得紧凑。器身丰肩、下腹渐收，底部略外展，深蓝地上可见花叶及纹带装饰。\n\n【馆藏资料】器颈的具体形制、尺寸及局部施釉、纹饰情况，馆藏资料未记载。[1]将此瓶定为明代15世纪晚期、江西景德镇窑产品，并记载其珐华工艺以泥浆挤出凸起轮廓，再于轮廓内填施彩釉后烧成；这是整器工艺说明，不能据此认定器颈也采用相同装饰。[1]",
+   "sources": [
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping Vase with carved Dragon Motif",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.189",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Meiping  Vase with Cloud Collars and Peony Sprays",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1964.167",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Meiping (Prunus) Vase with Dragons in Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1989.314",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:52:25+00:00"
+  },
+  "decoration": {
+   "formDescription": "【图像观察】从图像看，器口小而外撇、颈短内收，器身丰肩长腹、下部渐收，底部略外展。纹饰以深蓝色为地，腹部可见白色花朵与青绿色枝叶，轮廓清晰，呈浅浮雕状；肩部环绕如意云头状纹带，近底部可见竖向分格及卷曲纹样。\n\n【馆藏资料】此器为明代15世纪晚期景德镇窑珐华器；腹部表现莲花从水面升起，以简练涟漪描绘水面，肩饰如意形云纹。凸起轮廓由泥管挤施泥浆形成，轮廓内填彩釉后烧制；莲花寓意纯洁。[1]近底部竖向分格及卷曲纹样的具体名称，馆藏资料未记载。",
+   "sources": [
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping Vase with carved Dragon Motif",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.189",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Meiping  Vase with Cloud Collars and Peony Sprays",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1964.167",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Meiping (Prunus) Vase with Dragons in Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1989.314",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:52:32+00:00"
+  },
+  "body": {
+   "formDescription": "【图像观察】从图像看，器口较小外撇、颈短内收；器身丰肩，腹部修长并向下渐收；底部略外展，器足具体结构未能看清。器身以深蓝色为底，腹部可见白色花朵与青绿色枝叶，轮廓凸起，呈浅浮雕状；肩部及近底处另有纹带。\n\n【馆藏资料】此瓶为明代15世纪晚期景德镇窑多色釉瓷。器身表现莲花自水面升起，涟漪简练；采用珐华工艺，以泥管挤出泥浆，在瓶身形成凸起轮廓，再于轮廓内填施彩釉后烧制。[1]",
+   "sources": [
+    {
+     "title": "Prunus Vase (Meiping) with Blossoming Lotus",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1942.716",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Meiping Vase with carved Dragon Motif",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.189",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Meiping  Vase with Cloud Collars and Peony Sprays",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1964.167",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Meiping (Prunus) Vase with Dragons in Waves",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1989.314",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:52:38+00:00"
+  }
+ },
+ "cma-125996": {
+  "vision": {
+   "category": "罐",
+   "type": "绿釉花纹短颈鼓腹罐",
+   "features": [
+    "口部较宽，口沿外撇",
+    "颈部短而直",
+    "肩部圆润",
+    "腹部鼓起，下腹渐收",
+    "底部较窄，足缘微外展"
+   ],
+   "decorationFeatures": [
+    "口颈及器身大部呈深绿色",
+    "器表散布浅色花朵状纹样",
+    "部分纹样带黄褐色斑点",
+    "绿色釉面下缘呈不规则垂流状",
+    "下腹及足部露出浅米白色表面，带褐色斑痕"
+   ],
+   "note": "图中为一件罐形器物，釉面有光泽，器身可见细线状痕迹与局部表面缺损；仅据可见外观描述，不确认具体馆藏身份。",
+   "model": "gpt-5.6-luna"
+  },
+  "foot": {
+   "formDescription": "【图像观察】从图像看，此罐口沿外撇、颈短、腹鼓，器表以深绿色釉及浅色花朵状纹样为主。器足所在的底部较窄，足缘微外展；下腹至足部可见浅米白色表面，夹有褐色斑痕。图像未展示足底，不能确认底面结构或是否为圈足。\n\n【馆藏资料】所列资料均未明确记载器足形制、足底处理或尺寸[1–4]。[2]虽记有“近底部为图案化花瓣纹”，但指的是近底部纹饰，不能作为此罐器足的依据；这件罐的具体器足工艺，馆藏资料未记载。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1948.221",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:52:52+00:00"
+  },
+  "mouth": {
+   "formDescription": "【图像观察】从图像看，器口较宽，口沿向外撇，边缘呈圆转状；短直器颈与口部衔接较紧，口沿处可见深绿色釉面，釉色有光泽，局部似有细微磨损或不均。  \n\n【馆藏资料】所列馆藏资料仅记载相关器物的年代、产地、胎釉或纹饰，未具体记载器口形制、口沿处理或尺寸；其中[1]与[4]为唐代施釉陶、炻器罐，[2]为景德镇甜白釉罐，[3]为景德镇元代青花双狮头罐，均不足以直接对应本图器口。其他部位从图像看为短颈、鼓腹、下腹渐收，足缘略外展。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1948.221",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:53:21+00:00"
+  },
+  "neck": {
+   "formDescription": "【图像观察】  \n器口较宽，口沿外撇；器颈短而直，外壁从口沿向肩部较平缓过渡，颈部可见深绿色、有光泽的釉面。器身肩圆腹鼓，下腹渐收；器足较窄，足缘微外展。口颈及器身大部见浅色花朵状纹样，局部带黄褐色斑点，绿釉下缘似有不规则垂流。\n\n【馆藏资料】  \n所给馆藏资料仅将相关器物著录为唐代施釉粉黄色陶器[1]或施釉炻器[4]，未记载器颈的形制、釉色或具体工艺，且不足以确认与图中器物为同一件。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1948.221",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:53:39+00:00"
+  },
+  "decoration": {
+   "formDescription": "【图像观察】从图像看，器口较宽外撇、颈短，器身鼓腹下收，底足较窄。纹饰区域以深绿色釉面为底，散布浅色花朵状纹样，部分夹有黄褐色斑点；绿釉下缘呈不规则垂流状，与下腹浅米白色表面相接。花朵状纹样的具体题材与制作方法，仅凭图像不能确定。\n\n【馆藏资料】[1]记载一件中国唐代罐（7世纪晚期至8世纪），材质工艺为“施釉粉黄色陶器”，但具体纹样、绿釉及垂流效果，馆藏资料未记载，亦不足以确认与图中为同一器。[2][3]涉及其他罐的纹饰，不宜移用于本件。",
+   "sources": [
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1948.221",
+     "license": "CC0",
+     "id": 1
+    },
+    {
+     "title": "Jar with Lion-Head Handles",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1962.154",
+     "license": "CC0",
+     "id": 2
+    },
+    {
+     "title": "White-Glazed Jar with Hidden Design",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/2020.185",
+     "license": "CC0",
+     "id": 3
+    },
+    {
+     "title": "Jar",
+     "institution": "克利夫兰艺术博物馆",
+     "url": "https://clevelandart.org/art/1930.323",
+     "license": "CC0",
+     "id": 4
+    }
+   ],
+   "generatedAt": "2026-11-30T14:53:46+00:00"
+  }
+ }
+}
