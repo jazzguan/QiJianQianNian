@@ -36,13 +36,23 @@ const PorcelainModel: React.FC<ModelProps> = ({src, speed, tilt, fit, reveal, wi
     });
   }, [scene, reveal]);
 
-  // 线框副本：金色网格，随 reveal 淡出
+  // 线框副本：三角面按 3 取 1 抽稀后再以线框材质绘制（保留原网格变换），随 reveal 淡出
   const wireScene = useMemo(() => {
     const clone = scene.clone(true);
+    const keep = 10;
     clone.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) {
-        (o as THREE.Mesh).material = new THREE.MeshBasicMaterial({wireframe: true, color: GOLD, transparent: true, opacity: 1, depthWrite: false});
-      }
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry;
+      const pos = src.attributes.position.array as Float32Array;
+      const tris = Math.floor(pos.length / 9);
+      const out = new Float32Array(Math.ceil(tris / keep) * 9);
+      let j = 0;
+      for (let i = 0; i < tris; i++) if (i % keep === 0) { out.set(pos.subarray(i * 9, i * 9 + 9), j); j += 9; }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+      m.geometry = g;
+      m.material = new THREE.MeshBasicMaterial({wireframe: true, color: GOLD, transparent: true, opacity: 1, depthWrite: false});
     });
     return clone;
   }, [scene]);

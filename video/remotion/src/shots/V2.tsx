@@ -25,7 +25,7 @@ const HERO = 'models/hero-meiping.glb';
 export const HookReveal: React.FC = () => {
   const f = useCurrentFrame();
   const d0 = db(0), d1 = db(1), d3 = db(3), d4 = db(4), d5 = db(5);
-  const wire = interpolate(f, [0, d0 + 12, d1, d4, d5], [0, 0.16, 0.16, 0.08, 0], {extrapolateRight: 'clamp'});
+  const wire = interpolate(f, [0, d0 + 12, d1, d4, d5], [0, 0.5, 0.5, 0.22, 0], {extrapolateRight: 'clamp'});
   const reveal = interpolate(f, [d1, d4], [0, 1], {extrapolateRight: 'clamp'});
   const scan = interpolate(f, [6, d1], [0, 1], {extrapolateRight: 'clamp'});
   // 照片卡：先在左侧大幅展示，db1 后缩到底部作为“输入”
@@ -95,7 +95,7 @@ export const BrandV2: React.FC = () => {
   return (
     <Stage glow="rgba(201,162,39,0.14)">
       <AbsoluteFill style={{left: '38%', width: '62%', opacity: 0.75}}>
-        <ModelView src={HERO} width={1190} height={1080} speed={0.014} fit={3.4} zoom={5.4} />
+        <ModelView src={HERO} width={1190} height={1080} speed={0.014} fit={3.4} zoom={4.2} />
       </AbsoluteFill>
       <AbsoluteFill style={{background: 'linear-gradient(90deg, rgba(11,14,19,0.95) 0%, rgba(11,14,19,0.6) 45%, transparent 75%)'}} />
       <div style={{position: 'absolute', left: 110, top: 250, ...punch(f, 0, 12, 1.4)}}>
@@ -317,7 +317,7 @@ export const ImpactBoard: React.FC = () => {
 /* ---------- 影院级 Demo 装裱 ---------- */
 export const CinemaDemo: React.FC<{src: string; label: string; en: string; callout: string; rate?: number; startFrom?: number}> = ({src, label, en, callout, rate = 1, startFrom = 0}) => {
   const f = useCurrentFrame();
-  const t = easeOut(clamp01(f / 12));
+  const t = easeOut(clamp01(f / 22));
   const push = 1 + 0.045 * easeInOut(clamp01(f / 260));
   return (
     <Stage glow="rgba(201,162,39,0.1)">

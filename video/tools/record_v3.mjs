@@ -58,41 +58,66 @@ if (!only || only === 'modalities') await record('modalities', async (page) => {
   await page.goto('http://localhost:5173/studio', {waitUntil: 'load'});
   await sleep(page, 2600);
   await page.getByRole('button', {name: /自然语言/}).click({timeout: 8000});
-  await sleep(page, 700);
-  await page.locator('textarea').fill('');
-  await page.locator('textarea').pressSequentially('青白釉梅瓶，小口短颈，丰肩敛腹', {delay: 70});
-  await sleep(page, 600);
-  await page.getByRole('button', {name: '启动智能体流水线'}).click({timeout: 8000});
-  await sleep(page, 2600);
-  await page.getByRole('button', {name: /语音描述/}).click({timeout: 8000});
-  await sleep(page, 700);
-  await page.getByRole('button', {name: /开始录音/}).click({timeout: 8000});
-  await sleep(page, 3400);
-  await page.getByRole('button', {name: /轮廓草图/}).click({timeout: 8000});
-  await sleep(page, 1100);
-  const belly = page.locator('input[type=range]').nth(2);
-  await belly.focus();
-  for (let i = 0; i < 7; i++) { await page.keyboard.press('ArrowRight'); await sleep(page, 120); }
-  for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowLeft'); await sleep(page, 120); }
   await sleep(page, 900);
+  const ta = page.locator('textarea');
+  await ta.fill('');
+  await ta.pressSequentially('青白釉玉壶春瓶，小口长颈，垂腹', {delay: 80});
+  await sleep(page, 1500);
+  await page.getByRole('button', {name: '启动智能体流水线'}).click({timeout: 8000});
+  await sleep(page, 2800);
+  await page.getByRole('button', {name: /语音描述/}).click({timeout: 8000});
+  await sleep(page, 900);
+  await page.getByRole('button', {name: /开始录音/}).click({timeout: 8000});
+  await sleep(page, 3600);
+  await page.getByRole('button', {name: /轮廓草图/}).click({timeout: 8000});
+  await sleep(page, 1200);
+  const svg = page.locator('svg.cursor-crosshair');
+  const bb = await svg.boundingBox();
+  const P = [[100,32],[118,33],[122,42],[116,62],[130,92],[160,128],[176,160],[172,196],[152,236],[140,262],[146,268],[146,280],[100,280]];
+  const px = (x, y) => [bb.x + x / 200 * bb.width, bb.y + y / 290 * bb.height];
+  const path = [];
+  for (let i = 0; i < P.length - 1; i++) for (let k = 0; k < 6; k++) { const t = k / 6; path.push(px(P[i][0] + (P[i+1][0]-P[i][0])*t, P[i][1] + (P[i+1][1]-P[i][1])*t)); }
+  path.push(px(100, 280));
+  await page.mouse.move(...path[0]); await page.mouse.down();
+  for (const q of path) { await page.mouse.move(q[0], q[1]); await sleep(page, 22); }
+  await page.mouse.up();
+  await sleep(page, 1600);
   await page.getByRole('button', {name: '重新运行'}).click({timeout: 8000});
   await sleep(page, 3400);
 });
-
 if (!only || only === 'library') await record('library', async (page) => {
   await page.goto('http://localhost:5173/library', {waitUntil: 'load'});
-  await sleep(page, 2500);
-  await page.mouse.wheel(0, 300); await sleep(page, 1200);
-  await page.mouse.wheel(0, 300); await sleep(page, 2500);
+  await sleep(page, 2600);
+  await page.mouse.wheel(0, 260); await sleep(page, 900);
+  const cards = page.locator('a[href^="/library/"]');
+  const n = Math.min(await cards.count(), 8);
+  const picks = n >= 4 ? [1, 3, 5] : [0, 1, 2].filter((i) => i < n);
+  for (const i of picks) {
+    await cards.nth(i).click({timeout: 8000});
+    await sleep(page, 5200);
+    await page.mouse.move(900, 500); await page.mouse.down(); await page.mouse.move(1050, 520, {steps: 18}); await page.mouse.up();
+    await sleep(page, 1200);
+    await page.goBack();
+    await sleep(page, 1500);
+  }
 });
-
 if (!only || only === 'timeline') await record('timeline', async (page) => {
   await page.goto('http://localhost:5173/timeline', {waitUntil: 'load'});
-  await sleep(page, 3500);
-  await dragCanvas(page, 200);
-  await sleep(page, 2200);
+  await sleep(page, 2600);
+  const slider = page.getByLabel('拖动历史时间轴');
+  const bb = await slider.boundingBox();
+  const y = bb.y + bb.height / 2;
+  const track = async (from, to, steps, dt) => {
+    await page.mouse.move(bb.x + bb.width * from, y); await page.mouse.down();
+    for (let i = 1; i <= steps; i++) { await page.mouse.move(bb.x + bb.width * (from + (to - from) * i / steps), y); await sleep(page, dt); }
+    await page.mouse.up();
+  };
+  await sleep(page, 600);
+  await track(0, 0.5, 24, 70); await sleep(page, 700);
+  await track(0.5, 1.0, 24, 70); await sleep(page, 700);
+  await track(1.0, 2.0, 30, 60); await sleep(page, 700);
+  await track(2.0, 3.0, 30, 60); await sleep(page, 900);
 });
-
 if (!only || only === 'ai') await record('ai', async (page) => {
   await page.goto('http://localhost:5173/ai-explain', {waitUntil: 'load'});
   await sleep(page, 4000);

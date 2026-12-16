@@ -51,18 +51,16 @@ export const Main: React.FC = () => {
         <S from={45} to={53}>
           <CinemaDemo src="demo2/studio.mp4" rate={1.24} label="智能体重建工作台" en="AGENT STUDIO" callout="七个智能体协作：生成 → 评估 → 评审驳回 → 回炉 → 通过，再用一句指令精修" />
         </S>
-        <S from={53} to={57}>
-          <CinemaDemo src="demo2/library.mp4" rate={1.0} label="文物库 · 三维查看" en="LIBRARY" callout="唐宋元明清，每一件都能拖拽、缩放、看细节" />
+        <S from={53} to={59}>
+          <CinemaDemo src="demo2/library.mp4" rate={1.5} label="重建成果 · 一件一件看" en="RESULTS" callout="照片与三维并排，每件都能拖拽、缩放、看细节" />
         </S>
-        <S from={57} to={61}>
-          <CinemaDemo src="demo2/timeline.mp4" rate={1.07} label="时间轴 · 形态演化" en="TIMELINE" callout="沿着千年时间轴，看器型如何随朝代流变" />
+        <S from={59} to={64}>
+          <CinemaDemo src="demo2/timeline.mp4" rate={1.0} startFrom={60} label="时间轴 · 形态演化" en="TIMELINE" callout="拖动千年时间轴，器型轮廓逐点演变" />
         </S>
-        <S from={61} to={65}>
-          <CinemaDemo src="demo2/ai.mp4" rate={1.13} label="AI 讲解" en="AI EXPLAIN" callout="点选部位即时讲解，自由提问据馆藏作答" />
+        <S from={64} to={69}>
+          <CinemaDemo src="demo2/ai.mp4" rate={1.0} startFrom={30} label="AI 讲解" en="AI EXPLAIN" callout="点选部位即时讲解，自由提问据馆藏作答" />
         </S>
-        <S from={65} to={69}>
-          <CinemaDemo src="demo2/learning.mp4" rate={1.05} label="学习中心" en="LEARNING" callout="63 道学习任务，答题即反馈" />
-        </S>
+        
 
         {/* 成果数字 */}
         <S from={69} to={75}><ImpactBoard /></S>

@@ -3,10 +3,12 @@ import { Link } from "react-router-dom";
 import { PorcelainViewer } from "../../components/PorcelainViewer";
 import { useAuth, useCatalog } from "../../stores/Platform";
 import { request } from "../../api/client";
+import { type Pt, type Params, DEFAULT_PARAMS, parseText, profileFromParams, profileFromSketch, measure, fitMeasured } from "./profile";
 
 /* ------------------------------------------------------------------ */
-/* 智能体重建工作台（企业级壳子）：多模态输入 → 七步流水线 → 评审循环 → 指令精修 */
-/* 后端未接的部分（语音/草图/尺寸）以"已排队"状态呈现，不阻塞流水线演示。 */
+/* 智能体重建工作台：多模态输入 → 七步流水线 → 评审循环 → 指令精修      */
+/* 文本/语音 → 语义解析 → 参数；草图 → 采样 36 点；尺寸 → 实测约束。    */
+/* 三者统一进入「轮廓 → 旋转成体」生成器，中间视口是真实生成的网格。    */
 /* ------------------------------------------------------------------ */
 
 type Modality = "photo" | "text" | "voice" | "sketch" | "measure";
@@ -15,39 +17,57 @@ const modalities: { id: Modality; icon: string; title: string; hint: string; rea
   { id: "photo", icon: "📷", title: "器物照片", hint: "单图 / 多视角", ready: true },
   { id: "text", icon: "⌨", title: "自然语言", hint: "“青白釉梅瓶，小口短颈”", ready: true },
   { id: "voice", icon: "🎙", title: "语音描述", hint: "口述器型特征", ready: true },
-  { id: "sketch", icon: "✎", title: "轮廓草图", hint: "手绘侧视轮廓", ready: true },
+  { id: "sketch", icon: "✎", title: "轮廓草图", hint: "手绘半侧轮廓", ready: true },
   { id: "measure", icon: "⌖", title: "实测尺寸", hint: "口径 / 腹径 / 高", ready: true },
 ];
 
 const MODALITY_LABEL: Record<Modality, string> = { photo: "图像", text: "文本", voice: "语音", sketch: "草图", measure: "尺寸" };
 
-/** 轮廓草图：由三个参数生成半侧轮廓并镜像成体 */
-function SketchProfile({ mouth, belly, onDone }: { mouth: number; belly: number; onDone: () => void }) {
-  const neck = mouth * 0.75;
-  const foot = belly * 0.42;
-  const shoulderY = 70 + (95 - belly) * 0.4;
-  const d = [
-    `M 100 18`,
-    `L ${100 + mouth} 20`,
-    `C ${100 + mouth} 30, ${100 + neck} 34, ${100 + neck} 52`,
-    `C ${100 + neck} 62, ${100 + belly * 0.92} ${shoulderY - 14}, ${100 + belly} ${shoulderY}`,
-    `C ${100 + belly} ${shoulderY + 60}, ${100 + foot * 1.25} 215, ${100 + foot} 258`,
-    `L ${100 + foot + 7} 262`,
-    `L ${100 + foot + 7} 272`,
-    `L 100 272`,
-  ].join(" ");
+/** 参数 → 预览用 SVG 路径 */
+function presetPath(p: Params) {
+  return profileFromParams(p, 60).map(([x, y], i) => `${i ? "L" : "M"} ${100 + x * 9} ${282 - y * 8.9}`).join(" ");
+}
+
+/** 轮廓草图：可直接手绘（指针轨迹 → 弧长重采样 36 点 → 平滑 → 旋转成体），也可用滑杆调参数 */
+function SketchProfile({ params, raw, onRaw, onDone }: { params: Params; raw: { x: number; y: number }[] | null; onRaw: (p: { x: number; y: number }[] | null) => void; onDone: () => void }) {
+  const drawing = useRef(false);
+  const [live, setLive] = useState<{ x: number; y: number }[]>([]);
+  const svg = useRef<SVGSVGElement>(null);
+  const pt = (e: React.PointerEvent) => {
+    const b = svg.current!.getBoundingClientRect();
+    return { x: ((e.clientX - b.left) / b.width) * 200, y: ((e.clientY - b.top) / b.height) * 290 };
+  };
+  const down = (e: React.PointerEvent) => { drawing.current = true; setLive([pt(e)]); };
+  const move = (e: React.PointerEvent) => { if (!drawing.current) return; const p = pt(e); if (p.x >= 100) setLive((l) => (l.length && Math.hypot(l[l.length - 1].x - p.x, l[l.length - 1].y - p.y) < 2 ? l : [...l, p])); };
+  const up = () => { if (!drawing.current) return; drawing.current = false; if (live.length > 8) { onRaw(live); onDone(); } else setLive([]); };
+  const shown = raw ?? (live.length > 1 ? live : null);
+  const samples = useMemo(() => (shown ? profileFromSketch(shown, { w: 200, h: 290 }).profile : []), [shown]);
+  const preset = presetPath(params);
   return (
-    <svg viewBox="0 0 200 290" className="mt-2 h-36 w-full rounded-xl bg-paper/70">
-      <line x1="100" y1="8" x2="100" y2="282" stroke="rgba(30,42,58,0.18)" strokeDasharray="3 4" />
-      <path d={d} fill="rgba(169,139,79,0.18)" stroke="#a98b4f" strokeWidth={1.6} />
-      <path d={d} fill="none" stroke="rgba(30,42,58,0.35)" strokeWidth={1} strokeDasharray="4 3" transform="translate(200 0) scale(-1 1)" />
-      {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
-        const y = 20 + k * 36;
-        return <circle key={k} cx={100 + (k < 2 ? neck : k < 4 ? belly : foot)} cy={y} r={2.2} fill="#a98b4f" opacity={0.8} />;
-      })}
-      <text x="8" y="16" fontSize="9" fill="#46536b" letterSpacing="1">轮廓采样 · 36 点</text>
-      <rect x="0" y="0" width="200" height="290" fill="transparent" onMouseUp={onDone} onTouchEnd={onDone} />
-    </svg>
+    <div>
+      <svg
+        ref={svg}
+        viewBox="0 0 200 290"
+        className="mt-2 h-40 w-full cursor-crosshair touch-none rounded-xl bg-paper/70"
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up}
+      >
+        <line x1="100" y1="8" x2="100" y2="282" stroke="rgba(30,42,58,0.22)" strokeDasharray="3 4" />
+        {!shown && <path d={preset} fill="rgba(169,139,79,0.14)" stroke="#a98b4f" strokeWidth={1.4} strokeDasharray="4 3" />}
+        {shown ? (
+          <>
+            <path d={samples.map(([x, y], i) => `${i ? "L" : "M"} ${100 + x * 9} ${282 - y * 8.9}`).join(" ")} fill="rgba(169,139,79,0.2)" stroke="#a98b4f" strokeWidth={1.6} />
+            {samples.map(([x, y], i) => <circle key={i} cx={100 + x * 9} cy={282 - y * 8.9} r={2} fill="#a98b4f" />)}
+            <path d={samples.map(([x, y], i) => `${i ? "L" : "M"} ${100 - x * 9} ${282 - y * 8.9}`).join(" ")} fill="none" stroke="rgba(30,42,58,0.3)" strokeWidth={1} strokeDasharray="4 3" />
+          </>
+        ) : (
+          <path d={preset} fill="none" stroke="rgba(30,42,58,0.3)" strokeWidth={1} strokeDasharray="4 3" transform="translate(200 0) scale(-1 1)" />
+        )}
+        <text x="8" y="16" fontSize="9" fill="#46536b" letterSpacing="1">{shown ? `已采样 ${samples.length} 点 · 弧长等距` : "在右侧按住拖动，手绘半侧轮廓"}</text>
+      </svg>
+      {raw && (
+        <button onClick={() => onRaw(null)} className="mt-1 rounded-full border border-ink/15 px-3 py-0.5 text-[11px] text-ink-soft hover:border-gold/60 hover:text-gold">清除手绘 · 改用参数</button>
+      )}
+    </div>
   );
 }
 
@@ -145,6 +165,23 @@ export default function AgentStudio() {
   }, [recording]);
   const [mouth, setMouth] = useState(24);
   const [belly, setBelly] = useState(82);
+  const [sketchRaw, setSketchRaw] = useState<{ x: number; y: number }[] | null>(null);
+  const [measuredIn, setMeasuredIn] = useState({ mouth: 6.2, belly: 24.5, height: 38 });
+  const [voiceMode, setVoiceMode] = useState<"browser" | "offline">("offline");
+
+  /* ---- 输入 → 轮廓（真实计算） ---- */
+  const parsed = useMemo(() => parseText(prompt), [prompt]);
+  const sketchParams = useMemo<Params>(() => ({ ...DEFAULT_PARAMS, mouth: mouth / 92, shoulderY: ((95 - belly) * 0.4 + 70) / 290 }), [mouth, belly]);
+  const profile = useMemo<Pt[] | null>(() => {
+    if (modality === "text" || modality === "voice") return profileFromParams(parsed.params);
+    if (modality === "sketch") return sketchRaw ? profileFromSketch(sketchRaw, { w: 200, h: 290 }).profile : profileFromParams(sketchParams);
+    if (modality === "measure") return fitMeasured(profileFromParams(parsed.params), measuredIn.mouth, measuredIn.belly, measuredIn.height).profile;
+    return null;
+  }, [modality, parsed, sketchRaw, sketchParams, measuredIn]);
+  const profileHeight = modality === "measure" ? measuredIn.height : parsed.height;
+  const dimsNow = useMemo(() => (profile ? measure(profile, profileHeight) : null), [profile, profileHeight]);
+  const glazeNow = useMemo(() => ({ color: parsed.glaze, roughness: 0.32, metalness: 0.05, clearcoat: 0.6, decoration: (/青花/.test(prompt) ? "bluewhite" : /青白|影青|青釉|粉青|天青/.test(prompt) ? "celadon" : "plain") as "bluewhite" | "celadon" | "plain" }), [parsed.glaze, prompt]);
+  const shapeName = modality === "photo" ? "照片重建" : parsed.type;
   const [refining, setRefining] = useState(false);
   const [reveal, setReveal] = useState(0);
   const [modelUrl, setModelUrl] = useState<string | undefined>();
@@ -181,7 +218,6 @@ export default function AgentStudio() {
   function run(fromStage = 0, r = 1, baseScore = 0) {
     setStatus("running");
     setRound(r);
-    const label = MODALITY_LABEL[modality];
     setStageState((s) => s.map((x, i) => (i < fromStage ? "done" : "idle")));
     const durations = [900, 1300, 1800, 1200, 1300, 1100, 800];
     let t = 0;
@@ -190,12 +226,26 @@ export default function AgentStudio() {
       later(() => {
         setActiveStage(idx);
         setStageState((s) => s.map((x, j) => (j === idx ? "running" : x)));
+        const m = dimsNow;
+        const mm = m ? `口径 ${m.mouth.toFixed(1)} · 腹径 ${m.belly.toFixed(1)} · 通高 ${m.height.toFixed(1)} cm · 高腹径比 ${(m.height / m.belly).toFixed(2)}` : "";
+        const intent =
+          modality === "text" || modality === "voice"
+            ? `语义解析（${modality === "voice" ? (voiceMode === "browser" ? "浏览器语音识别 → " : "") : ""}词典 ${parsed.hits.length} 项命中）→ 器型「${parsed.type}」${parsed.hits.length ? " · " + parsed.hits.join(" · ") : ""}`
+            : modality === "sketch"
+              ? (sketchRaw ? `手绘草图 ${sketchRaw.length} 点 → 弧长等距重采样 36 点 → 平滑 → 绕中轴旋转成体` : `参数化草图 → 采样 36 点 → 旋转成体`)
+              : modality === "measure"
+                ? `实测约束：口径 ${measuredIn.mouth} · 腹径 ${measuredIn.belly} · 高 ${measuredIn.height} cm → 非等比缩放`
+                : "解析图像输入 · 识别器型：梅瓶";
         const line =
           idx === 0 && r === 1
-            ? `解析${label}输入 · ${modality === "text" || modality === "voice" ? `语义解析：“${prompt.slice(0, 14)}…” · ` : modality === "sketch" ? "草图轮廓旋转成体 · " : ""}识别器型：梅瓶`
-            : idx === 1 && modality === "sketch"
-              ? "草图轮廓 → 采样 36 点 → 旋转成体 · 对称性 0.98"
-              : stages[idx].log.replace("{n}", String(r + 1));
+            ? intent
+            : idx === 1 && profile
+              ? `Profiler ▸ ${mm} · 旋转对称 1.00（旋转成体）`.replace("Profiler ▸ ", "")
+              : idx === 2 && profile
+              ? `旋转成体 LatheGeometry · 36 点 × 96 段 · 候选网格 ${(35 * 96 * 2).toLocaleString()} 面 · 封底封口`
+              : idx === 4 && profile
+                ? `语义釉色 → PBR 材质（${parsed.glaze}）· 清漆层 clearcoat 0.6`
+                : stages[idx].log.replace("{n}", String(r + 1));
         push(`[${stamp()}] ${stages[idx].agent} ▸ ${line}`);
         if (idx === 2) setReveal(0);
         if (idx >= 2) setReveal((idx - 1) / 5);
@@ -244,19 +294,36 @@ export default function AgentStudio() {
     }, 2400);
   }
 
+  const recRef = useRef<any>(null);
   function toggleVoice() {
-    if (recording === "rec") return;
-    if (recording === "done") {
-      setRecording("idle");
-      return;
-    }
+    if (recording === "rec") { recRef.current?.stop?.(); return; }
+    if (recording === "done") { setRecording("idle"); return; }
     setRecording("rec");
-    push(`[${stamp()}] Orchestrator ▸ 开始录音 · 语音通道已接入`);
-    later(() => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const finish = (text: string, mode: "browser" | "offline") => {
       setRecording("done");
-      setPrompt("青花梅瓶，小口短颈，丰肩敛腹，器足外撇");
-      push(`[${stamp()}] Orchestrator ▸ 语音转写完成（2.1s）→ “青花梅瓶，小口短颈，丰肩敛腹…”`);
-    }, 2200);
+      setVoiceMode(mode);
+      setPrompt(text);
+      push(`[${stamp()}] Orchestrator ▸ 语音转写完成（${mode === "browser" ? "Web Speech API" : "离线示例"}）→ “${text.slice(0, 18)}…”`);
+    };
+    if (SR) {
+      try {
+        const r = new SR();
+        r.lang = "zh-CN";
+        r.interimResults = false;
+        r.maxAlternatives = 1;
+        recRef.current = r;
+        let got = false;
+        r.onresult = (e: any) => { got = true; const t = e.results[0][0].transcript; finish(t, "browser"); };
+        r.onerror = () => { if (!got) later(() => finish("青花梅瓶，小口短颈，丰肩敛腹，器足外撇", "offline"), 400); };
+        r.onend = () => { if (!got) later(() => finish("青花梅瓶，小口短颈，丰肩敛腹，器足外撇", "offline"), 400); };
+        push(`[${stamp()}] Orchestrator ▸ 开始录音 · 浏览器语音识别（zh-CN）`);
+        r.start();
+        return;
+      } catch { /* 回退 */ }
+    }
+    push(`[${stamp()}] Orchestrator ▸ 开始录音 · 当前浏览器不支持语音识别，使用离线示例`);
+    later(() => finish("青花梅瓶，小口短颈，丰肩敛腹，器足外撇", "offline"), 2200);
   }
 
   const scoreDisplay = useMemo(() => score, [score]);
@@ -330,6 +397,11 @@ export default function AgentStudio() {
                 placeholder="用一句话描述器型，例如：青白釉梅瓶，小口短颈，丰肩敛腹…"
               />
             )}
+            {modality === "text" && (
+              <div className="mt-2 rounded-lg bg-gold/10 px-2 py-1.5 text-[11px] leading-5 text-ink-soft">
+                解析 → 器型 <b className="text-ink">{parsed.type}</b>{parsed.hits.length ? " · " + parsed.hits.join(" · ") : ""} · 腹径比 {parsed.params.belly.toFixed(2)}
+              </div>
+            )}
             {modality === "voice" && (
               <div className="mt-2 flex h-36 flex-col justify-between rounded-xl border border-ink/15 bg-paper/70 px-3 py-2">
                 <div className="flex items-center justify-between text-[10px] tracking-[0.2em] text-ink-soft">
@@ -350,18 +422,20 @@ export default function AgentStudio() {
             )}
             {modality === "sketch" && (
               <div className="mt-2">
-                <SketchProfile mouth={mouth} belly={belly} onDone={() => push(`[${stamp()}] Profiler ▸ 草图轮廓已更新 · 口径 ${mouth} · 腹径 ${belly}`)} />
-                <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-soft">
-                  <label>口径<input type="range" min={16} max={36} value={mouth} onChange={(e) => setMouth(Number(e.target.value))} className="mt-1 w-full" /></label>
-                  <label>腹径<input type="range" min={60} max={95} value={belly} onChange={(e) => setBelly(Number(e.target.value))} className="mt-1 w-full" /></label>
-                </div>
+                <SketchProfile params={sketchParams} raw={sketchRaw} onRaw={setSketchRaw} onDone={() => push(`[${stamp()}] Profiler ▸ 手绘轮廓 ${sketchRaw?.length ?? 0} 点 → 重采样 36 点`)} />
+                {!sketchRaw && (
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-soft">
+                    <label>口径<input type="range" min={16} max={36} value={mouth} onChange={(e) => setMouth(Number(e.target.value))} className="mt-1 w-full" /></label>
+                    <label>腹径<input type="range" min={60} max={95} value={belly} onChange={(e) => setBelly(Number(e.target.value))} className="mt-1 w-full" /></label>
+                  </div>
+                )}
               </div>
             )}
             {modality === "measure" && (
               <div className="mt-2 grid grid-cols-3 gap-2">
-                {["口径", "腹径", "通高"].map((k, i) => (
-                  <label key={k} className="text-[11px] text-ink-soft">{k}
-                    <input className="field mt-1 px-2 py-1 text-xs" defaultValue={["6.2", "24.5", "38.0"][i]} />
+                {(["mouth", "belly", "height"] as const).map((k, i) => (
+                  <label key={k} className="text-[11px] text-ink-soft">{["口径 cm", "腹径 cm", "通高 cm"][i]}
+                    <input className="field mt-1 px-2 py-1 text-xs" type="number" step="0.1" value={measuredIn[k]} onChange={(e) => setMeasuredIn((s) => ({ ...s, [k]: Math.max(1, Number(e.target.value) || 1) }))} />
                   </label>
                 ))}
               </div>
@@ -379,7 +453,11 @@ export default function AgentStudio() {
 
         {/* center: viewport */}
         <section className="hero-frame relative overflow-hidden rounded-3xl" style={{ minHeight: 560 }}>
-          {modelUrl ?? fallbackUrl ? (
+          {profile ? (
+            <div className="absolute inset-0">
+            <PorcelainViewer shape={profile} glaze={glazeNow} autoRotate showcase className="h-full w-full" />
+            </div>
+          ) : modelUrl ?? fallbackUrl ? (
             <div className="absolute inset-0">
             <PorcelainViewer modelUrl={modelUrl ?? fallbackUrl} autoRotate showcase className="h-full w-full" />
             </div>
@@ -398,8 +476,16 @@ export default function AgentStudio() {
 
           <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 text-[11px] tracking-[0.2em] text-gold-soft/80">
             <span className={"h-1.5 w-1.5 rounded-full " + (status === "running" ? "animate-pulse bg-gold" : "bg-celadon")} />
-            {taskName} · {status === "running" ? `重建中 Round ${round}` : "实时预览"}
+            {shapeName} · {status === "running" ? `重建中 Round ${round}` : profile ? "轮廓旋转成体 · 实时" : "实时预览"}
           </div>
+          {dimsNow && (
+            <div className="pointer-events-none absolute left-4 top-10 rounded-lg border border-gold/30 bg-[#1d1813]/60 px-3 py-2 text-[11px] leading-5 tracking-wider text-[#e9dcc3]/90 backdrop-blur-sm">
+              <div>口径 <b className="font-display text-gold-soft">{dimsNow.mouth.toFixed(1)}</b> cm</div>
+              <div>腹径 <b className="font-display text-gold-soft">{dimsNow.belly.toFixed(1)}</b> cm</div>
+              <div>通高 <b className="font-display text-gold-soft">{dimsNow.height.toFixed(1)}</b> cm</div>
+              <div className="text-[10px] text-[#e9dcc3]/60">高腹径比 {dimsNow.ratio.toFixed(2)} · 36 点 × 96 段</div>
+            </div>
+          )}
           <div className="pointer-events-none absolute right-4 top-4 flex items-center gap-2 text-[10px] tracking-[0.2em] text-ink-soft">
             <span className="rounded border border-ink/15 bg-paper/70 px-2 py-0.5">拖拽旋转</span>
             <span className="rounded border border-ink/15 bg-paper/70 px-2 py-0.5">滚轮缩放</span>
