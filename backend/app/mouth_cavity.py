@@ -156,7 +156,10 @@ def _radial_clearance(ring, mouth):
 
 def _safe_floor(mesh, mouth, desired):
     start = mouth.rim - mouth.height * .023
-    end = max(float(mesh.bounds[0, 1] + mouth.height * .80), desired)
+    # A broad mouth can require more than 20% of the vessel height just to
+    # reach the minimum verified depth. Test every section down to that floor.
+    depth_limit = np.clip(.70 * mouth.outer.mean(), .20 * mouth.height, .26 * mouth.height)
+    end = max(float(mesh.bounds[1, 1] - depth_limit), desired)
     safe = start
     parameter = np.linspace(0, 1, 33)
     eased = parameter**2 * (3 - 2 * parameter)
@@ -236,6 +239,10 @@ def _indent_part(part, mouth, floor):
     selected &= points[:, 1] >= level
     transition = np.clip((.77 - radius[selected]) / .48, 0., 1.)
     blend = transition**2 * (3 - 2 * transition)
+    if mouth.state == 'sealed':
+        # Round the centre of the new floor instead of leaving a flat disk.
+        # This only reduces displacement inside the already checked envelope.
+        blend *= 1 - .32 * np.minimum(radius[selected] / .77, 1.)**2
     points[selected, 1] -= blend * np.maximum(0., points[selected, 1] - floor)
     if not np.any(blend > 0):
         return part
@@ -291,11 +298,33 @@ def _round_flat_floor(parts, original, mouth, strength):
     return edited
 
 
+def _clean_collapsed_faces(parts, original):
+    """Discard only collapsed triangles on a copy. Never fill a missing surface."""
+    if original.is_watertight:
+        return parts, original
+    cleaned = []
+    for part in parts:
+        valid = part.nondegenerate_faces()
+        if not valid.all():
+            if not valid.any() or part.area_faces[~valid].sum() > part.area * 1e-8:
+                return parts, original
+            part = part.copy()
+            part.update_faces(valid)
+            part.remove_unreferenced_vertices()
+        cleaned.append(part)
+    candidate = welded_geometry(cleaned)
+    if candidate.is_volume and np.allclose(candidate.bounds, original.bounds, rtol=0, atol=1e-6):
+        return cleaned, candidate
+    return parts, original
+
+
 def open_mouth(scene, strength, diagnosis=None):
     if covered_mouth(diagnosis):
         raise ValueError('已标记有盖，保留瓶盖和盖钮')
+    if (diagnosis or {}).get('condition') == 'damaged':
+        raise ValueError('实拍有残损，保留原始口沿与缺口')
     parts = geometry_parts(scene)
-    original = welded_geometry(parts)
+    parts, original = _clean_collapsed_faces(parts, welded_geometry(parts))
     mouth = inspect_mouth(original, diagnosis)
     if mouth is None or mouth.state == 'covered':
         raise ValueError('未确认安全口沿或检测到盖钮，保留原器口')

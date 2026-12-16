@@ -10,36 +10,26 @@ from datetime import datetime, timezone
 
 import httpx
 
+from .config import HIGH_TARGET_FACES
 from .cloud_3d import TENCENT_STORAGE_DOMAINS, download_glb, request_error, tokenhub_endpoint, validate_asset_url, wait_for_job
-from .providers import ProviderError
+from .providers import ProviderError, redact_secrets
 
 HOST = 'ai3d.tencentcloudapi.com'
 NAME = '腾讯云混元 3D Pro'
 TOKENHUB_NAME = '腾讯云 TokenHub 混元 3D'
+CLOUD_ANGLES = ('left', 'back', 'right')
+
+
+def tc3_available():
+    return bool(os.getenv('TENCENTCLOUD_SECRET_ID') and os.getenv('TENCENTCLOUD_SECRET_KEY'))
 
 
 def is_available():
-    return bool(os.getenv('TOKENHUB_API_KEY') or (
-        os.getenv('TENCENTCLOUD_SECRET_ID') and os.getenv('TENCENTCLOUD_SECRET_KEY')
-    ))
+    return bool(os.getenv('TOKENHUB_API_KEY')) or tc3_available()
 
 
 def uses_hosted_views():
     return bool(os.getenv('TOKENHUB_API_KEY'))
-
-
-def _face_count():
-    """Leave FaceCount unset by default: the cloud add-on is optional and billed."""
-    raw = os.getenv('QJQN_HUNYUAN_FACE_COUNT', '').strip()
-    if not raw:
-        return None
-    try:
-        value = int(raw)
-    except ValueError:
-        raise ProviderError('QJQN_HUNYUAN_FACE_COUNT 必须是正整数') from None
-    if not 10000 <= value <= 1500000:
-        raise ProviderError('QJQN_HUNYUAN_FACE_COUNT 应在 10000 到 1500000 之间')
-    return value
 
 
 def _tokenhub_call(client, endpoint, action, body, key):
@@ -63,19 +53,19 @@ def _tokenhub_call(client, endpoint, action, body, key):
     return response.json()
 
 
-def _tokenhub_reconstruct(image_bytes, progress, key, views):
+def _tokenhub_reconstruct(image_bytes, progress, key, views, *, high_quality=False):
     endpoint = tokenhub_endpoint()
-    model = os.getenv('QJQN_TOKENHUB_3D_MODEL', 'hy-3d-3.1')
-    if model not in {'hy-3d-3.0', 'hy-3d-3.1'}:
+    model = 'hy-3d-3.6' if high_quality else os.getenv('QJQN_TOKENHUB_3D_MODEL', 'hy-3d-3.1')
+    if not high_quality and model not in {'hy-3d-3.0', 'hy-3d-3.1'}:
         raise ProviderError('TokenHub 3D 模型请选择 hy-3d-3.1 或 hy-3d-3.0')
     body = {'model': model, 'image_base64': base64.b64encode(image_bytes).decode('ascii'),
-            'enable_pbr': True}
-    if (face_count := _face_count()) is not None:
-        body['face_count'] = face_count
+            'enable_pbr': True, 'face_count': 120000}
+    if high_quality:
+        body.update(face_count=HIGH_TARGET_FACES, face_strict_mode=True, tex_res='2k')
     if views:
         body['multi_view_images'] = [
             {'view_type': angle, 'view_image_url': validate_asset_url(url, TENCENT_STORAGE_DOMAINS)}
-            for angle, url in views.items()
+            for angle in CLOUD_ANGLES if (url := views.get(angle))
         ]
     try:
         with httpx.Client(timeout=45) as client:
@@ -89,12 +79,12 @@ def _tokenhub_reconstruct(image_bytes, progress, key, views):
             result = wait_for_job(query, progress, pending={'queued', 'in_progress'}, success='completed')
             url = next((item['url'] for item in result['data'] if item['type'].lower() == 'glb'), None)
             progress('下载 TokenHub PBR 模型', 75)
-            return download_glb(client, url, TENCENT_STORAGE_DOMAINS)
+            return download_glb(client, url, TENCENT_STORAGE_DOMAINS, require_pbr=True)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise request_error(TOKENHUB_NAME, exc) from None
 
 
-def _call(client, action, body):
+def _signed_call(client, action, body):
     secret_id = os.environ['TENCENTCLOUD_SECRET_ID']
     secret_key = os.environ['TENCENTCLOUD_SECRET_KEY']
     payload = json.dumps(body, separators=(',', ':')).encode()
@@ -122,24 +112,50 @@ def _call(client, action, body):
     response.raise_for_status()
     result = response.json()['Response']
     if 'Error' in result:
-        raise ProviderError(f"{NAME} 返回 {result['Error'].get('Code', '未知错误')}")
+        error = result['Error']
+        code = str(error.get('Code', '未知错误'))
+        message = redact_secrets(error.get('Message', ''))[:180]
+        raise TC3Error(code, f'{NAME} 返回 {code} {message}')
     return result
 
 
-def reconstruct(image_bytes, progress, *, views=None):
-    if key := os.getenv('TOKENHUB_API_KEY'):
-        return _tokenhub_reconstruct(image_bytes, progress, key, views)
+class TC3Error(ProviderError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _call(client, action, body):
+    for attempt in range(3):
+        try:
+            return _signed_call(client, action, body)
+        except TC3Error as exc:
+            if attempt == 2 or not exc.code.startswith(('RequestLimitExceeded', 'InternalError', 'LimitExceeded')):
+                raise
+        except httpx.HTTPStatusError as exc:
+            if attempt == 2 or exc.response.status_code not in {429, 502, 503, 504}:
+                raise
+        except httpx.TransportError as exc:
+            # A timed-out submit may have queued a billable job. Retry queries and pre-connection failures.
+            if attempt == 2 or (action.startswith('Submit') and not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))):
+                raise
+        time.sleep(2 ** attempt)
+
+
+def reconstruct(image_bytes, progress, *, views=None, high_quality=False):
+    key = os.getenv('TOKENHUB_API_KEY')
+    if key and not any(isinstance(data, bytes) for data in (views or {}).values()):
+        return _tokenhub_reconstruct(image_bytes, progress, key, views, high_quality=high_quality)
 
     def encode(data):
         return base64.b64encode(data).decode('ascii')
 
     body = {'Model': os.getenv('QJQN_HUNYUAN_CLOUD_MODEL', '3.1'),
-            'ImageBase64': encode(image_bytes), 'EnablePBR': True}
-    if (face_count := _face_count()) is not None:
-        body['FaceCount'] = face_count
+            'ImageBase64': encode(image_bytes), 'EnablePBR': True,
+            'FaceCount': HIGH_TARGET_FACES if high_quality else 120000}
     if views:
         body['MultiViewImages'] = [
-            {'ViewType': view, 'ViewImageBase64': encode(data)} for view, data in views.items()
+            {'ViewType': view, 'ViewImageBase64': encode(data)} for view in CLOUD_ANGLES if (data := views.get(view))
         ]
     try:
         with httpx.Client(timeout=40) as client:
@@ -148,11 +164,14 @@ def reconstruct(image_bytes, progress, *, views=None):
 
             def query():
                 result = _call(client, 'QueryHunyuanTo3DProJob', {'JobId': job})
+                if result['Status'] == 'FAIL':
+                    detail = redact_secrets(f"{result.get('ErrorCode', '')} {result.get('ErrorMessage', '')}")[:180]
+                    raise ProviderError(f'{NAME} 任务失败 {detail}')
                 return result['Status'], result
 
             result = wait_for_job(query, progress, pending={'WAIT', 'RUN'}, success='DONE')
             url = next((item['Url'] for item in result['ResultFile3Ds'] if item['Type'].lower() == 'glb'), None)
             progress('下载混元 PBR 模型', 75)
-            return download_glb(client, url, TENCENT_STORAGE_DOMAINS)
+            return download_glb(client, url, TENCENT_STORAGE_DOMAINS, require_pbr=True)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise request_error(NAME, exc) from None

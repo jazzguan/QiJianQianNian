@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import binary_fill_holes, gaussian_filter1d, label
 
 from .config import DISPLAY_HEIGHT
 
@@ -22,11 +22,24 @@ class HandleBand:
         return left, right, weight
 
 
-def photographed_handle_band(surface, holes, lip):
+def find_handle_holes(mask, center):
+    """Locate enclosed, off-axis gaps in the neck of the photographed vessel."""
+    h, w = mask.shape
+    regions, count = label(binary_fill_holes(mask) & ~mask)
+    holes = []
+    for index in range(1, count + 1):
+        y, x = np.where(regions == index)
+        if (len(y) >= max(20, .00045 * h * w) and np.ptp(y) + 1 >= .024 * h
+                and np.ptp(x) + 1 >= .022 * w and y.min() > .045 * h
+                and y.max() < .46 * h and abs(x.mean() - center) > .065 * w):
+            holes.append((y, x))
+    return holes
+
+
+def photographed_handle_band(mask, holes, center):
     """Require opposite holes at a shared height before removing side copies."""
-    height, width = surface.mask.shape
+    height, width = mask.shape
     rows = np.arange(height)
-    center = (lip.center / surface.width + .5) * (width - 1)
     left = np.full(height, -1.)
     right = np.full(height, width, dtype=float)
     for y, x in holes:
@@ -45,8 +58,8 @@ def photographed_handle_band(surface, holes, lip):
         return None
     end = min(height - 1, last + round(max(.14 * height, 2.4 * len(observed))))
     bounds = np.empty((height, 2), dtype=float)
-    for row, mask in enumerate(surface.mask):
-        columns = np.flatnonzero(mask)
+    for row, line in enumerate(mask):
+        columns = np.flatnonzero(line)
         bounds[row] = columns[[0, -1]] if len(columns) else [center, center]
     # The inner edges of the handle holes trace the neck. Extend that
     # measurement into the adjoining silhouette with a smooth transition.

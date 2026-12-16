@@ -18,6 +18,7 @@ import {
   useGLTF,
 } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { orbitDragBindings } from "../orbitDragBindings";
 import { createGlazeTexture } from "./textures";
 import { createPhotoMaterial, photoSurfaceGeometry } from "./photoMaterial";
 import type {
@@ -35,6 +36,7 @@ export interface SyncState {
 export interface PorcelainViewerProps {
   /** 未来后端返回的 GLB 地址，优先于 shape 使用；加载失败时回退到程序化轮廓 */
   modelUrl?: string;
+  modelScale?: number;
   photoTexture?: boolean;
   frontAccurate?: boolean;
   showcase?: boolean;
@@ -571,11 +573,15 @@ function Rig({
 function ViewerControls({
   autoRotate,
   frontAccurate,
+  panMode,
+  onTogglePan,
   onToggleAutoRotate,
   onReset,
 }: {
   autoRotate: boolean;
   frontAccurate: boolean;
+  panMode: boolean;
+  onTogglePan?: () => void;
   onToggleAutoRotate: () => void;
   onReset: () => void;
 }) {
@@ -588,6 +594,17 @@ function ViewerControls({
       >
         {frontAccurate ? "回到正面" : "重置视角"}
       </button>
+      {onTogglePan && (
+        <button
+          type="button"
+          aria-pressed={panMode}
+          title="开启后，用鼠标左键或单指拖动来平移"
+          onClick={onTogglePan}
+          className="btn-ghost !min-h-9 whitespace-nowrap !bg-paper/95 !px-2 !py-1 !text-[11px] aria-pressed:!border-gold aria-pressed:!bg-gold/20 sm:!px-3 sm:!py-1.5 sm:!text-xs"
+        >
+          {panMode ? "平移中" : "平移视角"}
+        </button>
+      )}
       <button
         type="button"
         onClick={onToggleAutoRotate}
@@ -602,6 +619,7 @@ function ViewerControls({
 export function PorcelainViewer(props: PorcelainViewerProps) {
   const {
     modelUrl,
+    modelScale = 1,
     photoTexture = false,
     frontAccurate = false,
     showcase = false,
@@ -627,6 +645,7 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
       (!showcase || !window.matchMedia("(prefers-reduced-motion: reduce)").matches),
   );
   const [localReset, setLocalReset] = useState(0);
+  const [panMode, setPanMode] = useState(false);
   const [unobservedView, setUnobservedView] = useState(false);
   const [focusPoint, setFocusPoint] = useState<[number, number, number]>();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -698,14 +717,20 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
             <directionalLight position={[-5, 7, 8]} intensity={1.65} color="#fff8ec" />
             <directionalLight position={[5, 5, -6]} intensity={.65} color="#f4f1e9" />
           </>
+        ) : photoTexture ? (
+          <>
+            <hemisphereLight args={["#fff9f0", "#8c8175", .65]} />
+            <directionalLight position={[-5, 7, 8]} intensity={1.55} color="#fffaf0" />
+            <directionalLight position={[6, 5, -5]} intensity={.60} color="#dce7ee" />
+          </>
         ) : (
           <>
-            <ambientLight intensity={photoTexture ? .75 : 1.4} />
-            <hemisphereLight args={["#ffffff", "#d8d2c2", photoTexture ? .50 : .7]} />
-            <directionalLight position={[6, 10, 6]} intensity={photoTexture ? .9 : 1.9} />
+            <ambientLight intensity={1.4} />
+            <hemisphereLight args={["#ffffff", "#d8d2c2", .7]} />
+            <directionalLight position={[6, 10, 6]} intensity={1.9} />
             <directionalLight
               position={[-6, 4, -5]}
-              intensity={photoTexture ? .30 : .7}
+              intensity={.7}
               color="#cfe0e8"
             />
             <pointLight position={[0, targetY + 6, 6]} intensity={.5} color="#ffffff" />
@@ -736,7 +761,7 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
                   </group>
                 }
               >
-                <GLTFModel
+                <group scale={modelScale}><GLTFModel
                   url={modelUrl}
                   photoGlaze={photoTexture ? resolvedGlaze : undefined}
                   showcase={showcase}
@@ -744,18 +769,18 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
                   parts={parts}
                   onPartSelect={onPartSelect}
                   region={highlightRegion}
-                />
+                /></group>
               </ModelErrorBoundary>
             )}
             {heatmapUrl && showHeatmap && (
               <ModelErrorBoundary fallback={null}>
-                <GLTFModel
+                <group scale={modelScale}><GLTFModel
                   url={heatmapUrl}
                   visible={showHeatmap}
                   parts={parts}
                   onPartSelect={onPartSelect}
                   region={highlightRegion}
-                />
+                /></group>
               </ModelErrorBoundary>
             )}
             {!modelUrl && !(heatmapUrl && showHeatmap) && vessel}
@@ -794,6 +819,7 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
         )}
 
         <OrbitControls
+          {...orbitDragBindings(interactive && panMode)}
           ref={controlsRef}
           makeDefault
           target={[0, targetY, 0]}
@@ -835,7 +861,15 @@ export function PorcelainViewer(props: PorcelainViewerProps) {
         <ViewerControls
           autoRotate={autoRotate}
           frontAccurate={frontAccurate}
-          onToggleAutoRotate={() => setAutoRotate((v) => !v)}
+          panMode={panMode}
+          onTogglePan={interactive ? () => {
+            setPanMode(!panMode);
+            if (!panMode) setAutoRotate(false);
+          } : undefined}
+          onToggleAutoRotate={() => {
+            setAutoRotate(!autoRotate);
+            if (!autoRotate) setPanMode(false);
+          }}
           onReset={() => setLocalReset((v) => v + 1)}
         />
       )}

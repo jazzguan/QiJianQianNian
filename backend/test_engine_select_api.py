@@ -3,7 +3,6 @@
 
 用法:
     python test_engine_select_api.py [端口] [引擎] [样片路径]
-    python test_engine_select_api.py 8000 triposr
     python test_engine_select_api.py 8000 hunyuan
 """
 import sys
@@ -13,7 +12,7 @@ from pathlib import Path
 import requests
 
 PORT = sys.argv[1] if len(sys.argv) > 1 else "8000"
-ENGINE = sys.argv[2] if len(sys.argv) > 2 else "triposr"
+ENGINE = sys.argv[2] if len(sys.argv) > 2 else "hunyuan"
 BASE = f"http://127.0.0.1:{PORT}"
 IMAGE = (
     Path(sys.argv[3])

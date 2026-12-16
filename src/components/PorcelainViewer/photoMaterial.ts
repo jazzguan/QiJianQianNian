@@ -61,11 +61,14 @@ function surfaceMaps(photo: THREE.Texture, glaze: GlazeStyle) {
         : 0;
       const surrounding = (toneAt(x - 3, y) + toneAt(x + 3, y)
         + toneAt(x, y - 3) + toneAt(x, y + 3)) / 4;
-      const detail = THREE.MathUtils.clamp(tones[i] - surrounding, -.14, .14);
-      const grain = ((Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663)) & 255) / 255 - .5;
-      const gloss = THREE.MathUtils.clamp(glaze.roughness * .80 + Math.abs(detail) * .38, .22, .65);
+      const detail = THREE.MathUtils.clamp(tones[i] - surrounding, -.10, .10);
+      // 仅在露胎足底保留微弱泥胎颗粒，光滑釉面不再混入伪随机麻子噪点
+      const grain = clay > .05
+        ? (((Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663)) & 255) / 255 - .5) * .06 * clay
+        : 0;
+      const gloss = THREE.MathUtils.clamp(glaze.roughness * .72 + Math.abs(detail) * .18, .16, .48);
       const rough = Math.round(THREE.MathUtils.lerp(gloss, .84, clay) * 255);
-      const height = Math.round((.5 + detail * .5 + grain * (.035 + clay * .10)) * 255);
+      const height = Math.round((.5 + detail * .25 + grain) * 255);
       roughness[pixel] = roughness[pixel + 1] = roughness[pixel + 2] = rough;
       relief[pixel] = relief[pixel + 1] = relief[pixel + 2] = height;
       roughness[pixel + 3] = relief[pixel + 3] = 255;
@@ -97,25 +100,25 @@ export function createPhotoMaterial(
   colorMap.anisotropy = Math.max(photo.anisotropy, showcase ? 8 : 4);
   colorMap.needsUpdate = true;
   const maps = surfaceMaps(colorMap, glaze);
+  // 统一普通模式与展示模式的瓷釉物理质感：玻璃质清漆锐利高光 + 保留彩绘沉稳发色
   const material = new THREE.MeshPhysicalMaterial({
     name: source.name,
     map: colorMap,
     emissiveMap: colorMap,
     emissive: 0xffffff,
-    emissiveIntensity: showcase ? .14 : .30,
+    emissiveIntensity: showcase ? .12 : .06,
     metalness: 0,
-    roughness: maps ? 1 : glaze.roughness,
+    roughness: maps ? .88 : glaze.roughness,
     roughnessMap: maps?.roughness,
     bumpMap: maps?.relief,
-    bumpScale: showcase ? .13 : (glaze.bumpScale ?? .32),
-    ior: 1.49,
-    specularIntensity: showcase ? .85 : .70,
-    clearcoat: glaze.clearcoat * (showcase ? .72 : .52),
-    clearcoatRoughness: showcase ? .27 : (maps ? .78 : .28),
-    clearcoatRoughnessMap: showcase ? undefined : maps?.roughness,
-    envMapIntensity: showcase ? .82 : .60,
+    bumpScale: showcase ? .04 : Math.min(glaze.bumpScale ?? .02, .035),
+    ior: 1.52,
+    specularIntensity: showcase ? .90 : .82,
+    clearcoat: Math.max(glaze.clearcoat, .78),
+    clearcoatRoughness: showcase ? .15 : .11,
+    envMapIntensity: showcase ? .85 : .78,
     side: source.side,
-    toneMapped: showcase,
+    toneMapped: true,
   });
   material.addEventListener("dispose", () => {
     if (showcase) colorMap.dispose();

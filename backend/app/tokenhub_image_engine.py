@@ -12,7 +12,7 @@ MODEL = 'hy-image-v3.5-preview'
 
 
 def is_available():
-    return bool(os.getenv('TOKENHUB_API_KEY') and os.getenv('QJQN_TOKENHUB_IMAGE_MODEL') == MODEL)
+    return bool(os.getenv('TOKENHUB_API_KEY') and os.getenv('QJQN_TOKENHUB_IMAGE_MODEL', MODEL) == MODEL)
 
 
 def _image_url(response):

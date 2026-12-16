@@ -296,18 +296,7 @@ export default function Fingerprint() {
                 每件馆藏同时存了「馆藏轮廓」和「馆藏照片轮廓」两套指纹，
                 取更接近的一套匹配，所以手机照片也能直接查；
                 接近 100% 通常说明拍的就是馆藏里的这一件。
-                跨朝代的高相似度往往说明这一器型被长期沿用，可以顺着看{" "}
-                <Link
-                  to={
-                    selected
-                      ? `/comparison?left=${selected.id}&right=${result.results[0]?.id ?? ""}`
-                      : "/comparison"
-                  }
-                  className="text-gold underline"
-                >
-                  形态对比
-                </Link>
-                。
+                跨朝代的高相似度往往说明这一器型被长期沿用。
               </p>
             </div>
 

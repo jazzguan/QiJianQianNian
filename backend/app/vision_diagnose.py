@@ -66,6 +66,10 @@ def diagnose(image_bytes, *, use_vision=True):
             summary = '视觉诊断服务不可用，保留未知项并继续本地前景提取'
     else:
         summary = '离线路径保留器型与干扰未知项'
+    return normalize_diagnosis(result, summary)
+
+
+def normalize_diagnosis(result, summary='已核对器型与可见照片干扰'):
     data = {'source': 'vlm' if result else 'unavailable', 'summary': summary}
     mouth = result.get('mouth')
     data['mouthObservation'] = mouth if mouth in ('open', 'covered') else None

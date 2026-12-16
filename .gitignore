@@ -23,5 +23,6 @@ android/app/build/
 android/app/.cxx/
 benchmark/
 .pytest_cache/
-
 .shots/
+/output/
+/tmp/

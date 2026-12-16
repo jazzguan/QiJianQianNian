@@ -50,7 +50,7 @@ def is_available():
         / config.HUNYUAN_SUBFOLDER
         / "model.fp16.safetensors"
     )
-    return code_ok and weight.is_file() and weight.stat().st_size > 1_000_000_000
+    return torch.cuda.is_available() and code_ok and weight.is_file() and weight.stat().st_size > 1_000_000_000
 
 
 def model_status():
@@ -64,6 +64,18 @@ def selected_device():
     return "cuda"
 
 
+def release_pipeline():
+    """Release CPU weights before switching to the multiview generator."""
+    global _pipeline
+    with _lock:
+        if _pipeline is not None:
+            import gc
+
+            _pipeline = None
+            _set_state("idle", "单图权重已释放", 0)
+            gc.collect()
+
+
 def get_pipeline():
     """惰性加载 Hunyuan 形状管线（进程内单例）。"""
     global _pipeline, _device
@@ -72,17 +84,19 @@ def get_pipeline():
             return _pipeline
         _set_state("loading", "导入 Hunyuan3D 运行库", 8)
         try:
+            from . import hunyuan_mv_turbo_engine
             from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
 
+            hunyuan_mv_turbo_engine.release_pipeline()
             _set_state("loading", "读取本地权重并构建管线", 12)
             device = selected_device()
             _pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
                 config.HUNYUAN_REPO,
                 subfolder=config.HUNYUAN_SUBFOLDER,
-                device=device,
+                device="cpu",
             )
             _device = device
-            _set_state("ready", "Hunyuan3D 管线已就绪", 20)
+            _set_state("ready", "Hunyuan3D 权重已载入内存", 20)
             return _pipeline
         except Exception as exc:  # noqa: BLE001
             message = str(exc)[:500]
@@ -90,35 +104,73 @@ def get_pipeline():
             raise RuntimeError(message) from exc
 
 
-def release():
-    """释放 Hunyuan 形状管线；下次重建时重新加载（约 12 秒），换来别的引擎不被拖慢。"""
-    global _pipeline, _device
-    if _pipeline is None:
-        return False
-    with _lock:
-        _pipeline = None
-        _device = None
-    _set_state("idle", "已释放显存，下次重建时重新加载", 0)
-    import gc
+def start_preload():
+    def preload():
+        try:
+            get_pipeline()
+        except RuntimeError:
+            pass  # get_pipeline records the error for /health.
 
-    gc.collect()
-    try:
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:  # noqa: BLE001
-        pass
-    return True
+    worker = threading.Thread(target=preload, name="hunyuan-preload", daemon=True)
+    worker.start()
+    return worker
 
 
 def _remove_background(image):
-    """复用项目已缓存的 u2netp，输出带 alpha 的 RGBA。"""
-    from rembg import remove, new_session
+    """Reuse the agent pipeline's validated foreground for the shape model."""
+    from .foreground import remove_background
+    from .image_purifier import _foreground
 
-    session = new_session("u2netp")
-    return remove(image, session=session, bgcolor=[255, 255, 255, 0])
+    try:
+        foreground, _, _, _ = _foreground(image, {"hasReflection": False})
+    except ValueError:
+        # Keep borderline photos usable through the same CPU segmenter as the photo tools.
+        return remove_background(image)
+    return foreground.crop(foreground.getbbox())
 
 
-def reconstruct(image_bytes: bytes, progress=lambda stage, value: None):
+def _extract_high_surface(pipeline, latents, progress):
+    """Sample the learned field at 640-grid spacing inside the coarse object's bounds."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
+    vae = pipeline.vae
+    decoded = vae(latents / vae.scale_factor)
+    coarse, = vae.latents2mesh(decoded, bounds=1.01, mc_level=0., octree_resolution=160, num_chunks=4500)
+    if coarse is None:
+        raise RuntimeError("未识别到可以进行高精度提取的器物曲面")
+    sample_min = np.maximum(-1.01, coarse.mesh_v.min(axis=0) - .065)
+    sample_max = np.minimum(1.01, coarse.mesh_v.max(axis=0) + .065)
+
+    def extract(resolution):
+        pitch = 2.02 / resolution
+        shape = tuple((np.ceil((sample_max - sample_min) / pitch).astype(int) + 1).tolist())
+        ny, nz = shape[1:]
+        count = int(np.prod(shape))
+        device, dtype = decoded.device, decoded.dtype
+        origin = torch.as_tensor(sample_min, device=device, dtype=torch.float32)
+        field = torch.empty(count, device=device, dtype=dtype)
+        for start in range(0, count, 6000):
+            stop = min(start + 6000, count)
+            index = torch.arange(start, stop, device=device)
+            grid = torch.stack((index // (ny * nz), (index // nz) % ny, index % nz), dim=1)
+            points = (grid * pitch + origin).to(dtype=dtype)
+            values = vae.geo_decoder(queries=points.unsqueeze(0), latents=decoded)
+            field[start:stop] = values.reshape(-1)
+        volume = field.cpu().float().reshape(shape).numpy()
+        vertices, faces, _, _ = marching_cubes(volume, level=0., spacing=(pitch,) * 3, allow_degenerate=False)
+        return trimesh.Trimesh(vertices + sample_min, faces[:, ::-1], process=False)
+
+    try:
+        return extract(config.HUNYUAN_HIGH_OCTREE)
+    except torch.cuda.OutOfMemoryError:
+        pass
+    torch.cuda.empty_cache()
+    progress("显存不足，改用 512 网格提取", 73)
+    return extract(512)
+
+
+def reconstruct(image_bytes: bytes, progress=lambda stage, value: None, *, high_quality=False):
     """输入图片字节，输出 trimesh.Trimesh（白模带默认顶点色）。"""
     if not is_available():
         raise RuntimeError(
@@ -135,13 +187,24 @@ def reconstruct(image_bytes: bytes, progress=lambda stage, value: None):
 
     progress("三维结构推理", 55)
     t0 = __import__("time").time()
-    with torch.inference_mode():
-        mesh = pipeline(
-            image=cut,
-            num_inference_steps=config.HUNYUAN_STEPS,
-            octree_resolution=config.HUNYUAN_OCTREE,
-        )[0]
-    torch.cuda.synchronize()
+    try:
+        pipeline.to(_device)
+        with torch.inference_mode():
+            if high_quality:
+                latents = pipeline(image=cut, num_inference_steps=config.HUNYUAN_STEPS, output_type="latent")
+                progress("高精度曲面提取", 72)
+                mesh = _extract_high_surface(pipeline, latents, progress)
+            else:
+                mesh = pipeline(
+                    image=cut,
+                    num_inference_steps=config.HUNYUAN_STEPS,
+                    octree_resolution=config.HUNYUAN_OCTREE,
+                    num_chunks=6000,
+                )[0]
+        torch.cuda.synchronize()
+    finally:
+        pipeline.to("cpu")
+        torch.cuda.empty_cache()
     _set_state("ready", "三维模型已就绪", 90)
 
     # 多数情况下输出已水密；偶发边缘孔洞导致不水密时，仅在此时做一次修复。

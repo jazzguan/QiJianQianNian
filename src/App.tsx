@@ -1,22 +1,23 @@
 import { useLayoutEffect } from "react";
-import { Route, Routes, Outlet, useLocation, useNavigationType } from "react-router-dom";
+import { Navigate, Route, Routes, Outlet, useLocation, useNavigationType } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import { PorcelainModelManagerProvider } from "./stores/PorcelainModelManager";
-import Home from "./pages/Home";
 import Reconstruction from "./pages/Reconstruction";
 import AgentStudio from "./pages/Reconstruction/AgentStudio";
 import Multiview from "./pages/Multiview";
 import TimelinePage from "./pages/Timeline";
-import Comparison from "./pages/Comparison";
 import Fingerprint from "./pages/Fingerprint";
-import Quality from "./pages/Quality";
-import EngineCompare from "./pages/EngineCompare";
 import AIExplain from "./pages/AIExplain";
 import Library from "./pages/Library";
 import Artifact from "./pages/Artifact";
 import Auth from "./pages/Auth";
 import Learning from "./pages/Learning";
 import { AuthProvider, CatalogProvider } from "./stores/Platform";
+import { ShapeSpace } from "./pages/Profiles/Explore";
+import Home from "./pages/Home";
+import { ShapeLearning } from "./pages/Profiles/Learning";
+import ShapeStudy from "./pages/Profiles/Study";
+import { ProfileProvider } from "./pages/Profiles/shared";
 
 function Layout() {
   const { pathname } = useLocation();
@@ -34,12 +35,17 @@ function Layout() {
         <p className="font-display text-sm tracking-[0.3em] text-ink">
           器见千年
         </p>
-        <p className="mt-2 text-xs text-ink-soft">
-          从一件瓷器，看见千年形制演化
+        <p className="mt-2 flex items-center justify-center gap-4 text-xs text-ink-soft">
+          <span>中国古瓷三维重建与器型学习平台</span>
         </p>
       </footer>
     </div>
   );
+}
+
+function LegacyReconstruction() {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: "/reconstruction", search }} replace />;
 }
 
 export default function App() {
@@ -47,17 +53,19 @@ export default function App() {
     <AuthProvider>
       <CatalogProvider>
         <PorcelainModelManagerProvider>
+          <ProfileProvider>
           <Routes>
             <Route element={<Layout />}>
               <Route path="/" element={<Home />} />
+              <Route path="/shape-reconstruction" element={<LegacyReconstruction />} />
+              <Route path="/shape-space" element={<ShapeSpace />} />
+              <Route path="/shape-learning" element={<ShapeLearning />} />
+              <Route path="/shape-study" element={<ShapeStudy />} />
               <Route path="/reconstruction" element={<Reconstruction />} />
               <Route path="/studio" element={<AgentStudio />} />
               <Route path="/multiview" element={<Multiview />} />
               <Route path="/timeline" element={<TimelinePage />} />
-              <Route path="/comparison" element={<Comparison />} />
               <Route path="/fingerprint" element={<Fingerprint />} />
-              <Route path="/quality" element={<Quality />} />
-              <Route path="/engine-compare" element={<EngineCompare />} />
               <Route path="/ai-explain" element={<AIExplain />} />
               <Route path="/library" element={<Library />} />
               <Route path="/library/:id" element={<Artifact />} />
@@ -65,6 +73,7 @@ export default function App() {
               <Route path="/auth" element={<Auth />} />
             </Route>
           </Routes>
+          </ProfileProvider>
         </PorcelainModelManagerProvider>
       </CatalogProvider>
     </AuthProvider>

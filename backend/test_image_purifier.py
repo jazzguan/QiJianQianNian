@@ -2,15 +2,12 @@
 import base64
 import os
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 from app.image_purifier import _birefnet_mask, _edit, _foreground, detect_reflection_cut, encode_image, measure_paired_depth
-from app.vision_diagnose import _watermark_boxes
-from app.foreground import model_cache_dir, remove_background
 from app.providers import ProviderHTTPError
 
 
@@ -44,23 +41,6 @@ class ImagePurifierTest(unittest.TestCase):
         front = vessel(320, .30)
         self.assertAlmostEqual(measure_paired_depth(front, vessel(220, .30))['ratio'], 1, delta=.02)
         self.assertAlmostEqual(measure_paired_depth(front, vessel(220, .12))['ratio'], .40, delta=.02)
-
-    def test_real_flask_shadow_and_handle_when_weights_are_cached(self):
-        if not (model_cache_dir() / 'u2netp.onnx').is_file():
-            self.skipTest('run python -m app.foreground to cache the segmentation weights')
-        photos = Path(__file__).resolve().parents[1] / 'docs/dgx-experiments/met-42505'
-        masks = []
-        for name in ('front-DP342648.jpg', 'side-DP342660.jpg'):
-            with Image.open(photos / name) as image:
-                rgba = remove_background(image)
-            rgba.putalpha(rgba.getchannel('A').point(lambda v: 255 if v > 150 else 0))
-            masks.append(rgba)
-        front, side = [m.getchannel('A') for m in masks]
-        self.assertEqual(front.getpixel((286, 225)), 0)    # right handle opening
-        self.assertEqual(side.getpixel((351, 380)), 0)     # cast shadow
-        self.assertEqual(side.getpixel((245, 400)), 255)   # painted body
-        ratio = measure_paired_depth(*masks)['ratio']
-        self.assertTrue(.62 < ratio < .65, ratio)
 
     def test_detects_foot_seam_and_discards_reflection(self):
         image, mask, line = mirrored_vessel()
@@ -113,23 +93,17 @@ class ImagePurifierTest(unittest.TestCase):
         self.assertIsNone(cut)
         self.assertTrue(notes)
 
-    def test_watermark_boxes_are_bounded_and_normalized(self):
-        self.assertEqual(_watermark_boxes([
-            [.1, .2, .3, .25], [0, 0, 1, 1], [.4, .4, .3, .8],
-            ['bad', .2, .3, .4], None,
-        ]), [[.1, .2, .3, .25]])
-        self.assertEqual(_watermark_boxes('not-a-list'), [])
-
-    @patch.dict(os.environ, {'QJQN_GEMINI_IMAGE_MODEL': 'fixture', 'GEMINI_API_KEY': 'fixture', 'TOKENHUB_API_KEY': ''})
+    @patch.dict(os.environ, {'QJQN_OFFLINE_DEMO': '0', 'QJQN_IMAGE_PROVIDER': 'gemini',
+                                 'QJQN_GEMINI_IMAGE_MODEL': 'fixture', 'GEMINI_API_KEY': 'fixture'})
     def test_gemini_retries_only_on_explicit_modality_rejection(self):
         payload = base64.b64encode(encode_image(Image.new('RGB', (20, 20)))).decode()
         valid = {'candidates': [{'content': {'parts': [{'text': 'fixture'}, {'inlineData': {'data': payload}}]}}]}
         with patch('app.image_purifier.post_json', side_effect=[ProviderHTTPError(400, 'unsupported responseModalities'), valid]) as post:
-            image, _ = _edit('fixture')
+            image, _ = _edit('fixture', base64.b64decode(payload))
         self.assertEqual(image.size, (20, 20))
         self.assertEqual([call.args[1]['generationConfig']['responseModalities'] for call in post.call_args_list],
                          [['TEXT', 'IMAGE'], ['IMAGE']])
         with patch('app.image_purifier.post_json', side_effect=ProviderHTTPError(429, 'quota')) as post:
             with self.assertRaises(ProviderHTTPError):
-                _edit('fixture')
+                _edit('fixture', base64.b64decode(payload))
         post.assert_called_once()

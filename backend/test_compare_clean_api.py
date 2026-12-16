@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""快速验证：8013 新代码下 create 返回完整 results，去噪对 triposr 无副作用。"""
+"""快速验证：8013 新代码下 create 返回完整 results，去噪对 hunyuan 无副作用。"""
 import time
 from pathlib import Path
 
@@ -29,7 +29,7 @@ def main():
         resp = s.post(
             f"{BASE}/api/engine-compare",
             files={"file": (IMAGE.name, fh, "image/jpeg")},
-            data={"engines": "triposr"},
+            data={"engines": "hunyuan"},
         )
     resp.raise_for_status()
     created = resp.json()
@@ -43,15 +43,15 @@ def main():
             break
         time.sleep(3)
 
-    r = job["results"]["triposr"]
+    r = job["results"]["hunyuan"]
     print("最终:", job["status"])
     print(
-        f"triposr: 顶点{r['vertices']} 面{r['faces']} "
+        f"hunyuan: 顶点{r['vertices']} 面{r['faces']} "
         f"水密{r['geometricWatertight']} euler{r['euler']} "
         f"GLB {r['glbSizeBytes']/1024/1024:.2f}MB"
     )
     assert r["status"] == "success"
-    print("通过：去噪函数未破坏 triposr 正常流程")
+    print("通过：去噪函数未破坏 hunyuan 正常流程")
 
 
 if __name__ == "__main__":

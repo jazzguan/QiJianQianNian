@@ -1,11 +1,10 @@
 """Wrap photographed motifs around estimated sides without averaging whole motifs."""
 import io
-from dataclasses import dataclass
 
 import numpy as np
 import trimesh
 from PIL import Image
-from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates
+from scipy.ndimage import gaussian_filter, map_coordinates
 
 from .catalog_mouths import calibrated_rim, exterior_source_rows, interior_floor, interior_radius, mouth_sections
 from .config import DISPLAY_HEIGHT
@@ -15,38 +14,7 @@ from .photo_surface import apply_photo_texture, attach_photo_texture
 CATALOG_TEXTURE_VERSION = 10
 
 
-@dataclass(frozen=True)
-class PaleGlaze:
-    painted: bool = False
-    smooth_wall: bool = False
-
-
-# Curated by the visible ground glaze in the source photographs. Painted
-# objects use the light ground as evidence of lighting and retain pigment.
-CATALOG_PALE_GLAZES = {
-    'cma-111799': PaleGlaze(smooth_wall=True),
-    'cma-284746': PaleGlaze(smooth_wall=True),
-    'cma-119681': PaleGlaze(painted=True),
-    'cma-134979': PaleGlaze(),  # Keep the photographed horizontal ridges.
-    'cma-153286': PaleGlaze(painted=True),
-    'cma-311692': PaleGlaze(smooth_wall=True),
-    'cma-149955': PaleGlaze(painted=True),
-    'cma-137198': PaleGlaze(painted=True),
-    'cma-140187': PaleGlaze(painted=True),
-    'cma-140168': PaleGlaze(smooth_wall=True),
-    'cma-76524': PaleGlaze(smooth_wall=True),
-    'cma-94798': PaleGlaze(),  # Keep the narrow band between the two lobes.
-    'cma-154732': PaleGlaze(painted=True),
-    'cma-84460': PaleGlaze(painted=True),
-    'cma-94847': PaleGlaze(),
-}
-
-
-def catalog_texture_version(mouth, spec=None, pale_glaze=None):
-    if pale_glaze is not None:
-        return 16
-    if spec and spec.get('plain_glaze_texture'):
-        return 14
+def catalog_texture_version(mouth):
     return 11 if mouth and mouth.profile else CATALOG_TEXTURE_VERSION
 
 
@@ -100,107 +68,12 @@ def _row_extents(surface, spec):
     return left, right
 
 
-def _plain_glaze_sources(surface, spec, mouth):
-    """Recover turquoise glaze from the lit photograph for this catalog texture."""
-    from .catalog_handles import polygon_mask
-
-    pixels = np.asarray(surface.atlas, dtype=np.float32)
-    height, width = surface.mask.shape
-    left, top, _, _ = surface.projection['sourceBounds']
-    rows, cols = np.ogrid[:height, :width]
-    edge_left, edge_right = _row_extents(surface, spec)
-    center = ((edge_left + edge_right) / 2)[:, None]
-    radius = ((edge_right - edge_left) / 2)[:, None]
-    chroma = pixels[:, :, 1] - pixels[:, :, 0]
-    rim_depth = rows + top - mouth.front_row
-    wall = surface.mask & (np.abs(cols - center) < .76 * radius) & (chroma > 22) & (rim_depth > 1)
-    reference_band = wall & (np.abs(cols - center) < .38 * radius) & (rows > .53 * height) & (rows < .88 * height)
-    reference = np.median(pixels[reference_band], axis=0)
-
-    # Keep only small-scale color variation in the albedo. Remove coherent row
-    # shadows before they are stretched into a ring by the angular projection.
-    support = gaussian_filter(wall.astype(np.float32), 4)
-    local_color = gaussian_filter(pixels * wall[:, :, None], (4, 4, 0)) / np.maximum(support[:, :, None], 1e-6)
-    detail = np.clip(pixels - local_color, -10, 10)
-    core = wall & (np.abs(cols - center) < .55 * radius)
-    row_bias = (detail * core[:, :, None]).sum(axis=1) / np.maximum(core.sum(axis=1)[:, None], 1)
-    clearance = np.clip(distance_transform_edt(wall) / 6, 0, 1)
-    exterior = reference + np.clip(detail - row_bias[:, None], -8, 8) * (.84 * clearance[:, :, None])
-
-    # Transfer the warm lip separately from the photographic shadow under it.
-    warmth = pixels[:, :, 0] - pixels[:, :, 2]
-    lip = surface.mask & (np.abs(rim_depth) <= 4) & (warmth > 7) & (pixels[:, :, 1] > 65)
-    rim_samples = lip & (np.abs(rim_depth) <= 1) & (np.abs(cols - center) < .72 * radius)
-    if rim_samples.any():
-        rim_color = np.median(pixels[rim_samples], axis=0)
-        variation = np.clip(pixels - rim_color, -22, 26) * lip[:, :, None]
-        lip_weight = .90 * np.exp(-.5 * (rim_depth / 1.15)**2)
-        exterior += (rim_color + .32 * variation - exterior) * lip_weight[:, :, None]
-
-    # Fill each chart from its own ceramic pixels, giving the joins the same
-    # base glaze as the wall. The shape and lighting supply the relief contrast.
-    attachment = exterior.copy()
-    for handle in spec['handles']:
-        footprint = polygon_mask(handle.outline, surface.mask.shape, left, top)
-        ceramic = footprint & surface.mask & (chroma > 29) & (pixels[:, :, 1] >= 61)
-        if ceramic.any():
-            support = gaussian_filter(ceramic.astype(np.float32), 3)
-            local_color = gaussian_filter(pixels * ceramic[:, :, None], (3, 3, 0)) / np.maximum(support[:, :, None], 1e-6)
-            relief = np.clip(pixels - local_color, -13, 13)
-            nearest = distance_transform_edt(~ceramic, return_distances=False, return_indices=True)
-            attachment[footprint] = reference + relief[tuple(nearest[:, footprint])] * .65
-    attachment = Image.fromarray(np.clip(np.rint(attachment), 0, 255).astype(np.uint8))
-    return exterior, attachment, reference
-
-
-def _pale_glaze_source(surface, spec, mouth, profile):
-    """Reduce horizontal lighting variation without taking away a row's original detail."""
-    pixels = np.asarray(surface.atlas, dtype=np.float32)
-    height, width = surface.mask.shape
-    top = surface.projection['sourceBounds'][1]
-    left, right = _row_extents(surface, spec)
-    rows, cols = np.ogrid[:height, :width]
-    center = ((left + right) / 2)[:, None]
-    radius = np.maximum((right - left) / 2, 1)[:, None]
-    lateral = np.abs(cols - center) / radius
-    reliable = surface.mask & (lateral < .83)
-    mid = reliable & (lateral < .58)
-    light = pixels @ np.array([.2126, .7152, .0722], dtype=np.float32)
-    row_light = np.full(height, np.nan, dtype=np.float32)
-    for row in np.flatnonzero(mid.any(axis=1)):
-        row_light[row] = np.quantile(light[row, mid[row]], .78 if profile.painted else .53)
-    known = np.flatnonzero(np.isfinite(row_light))
-    reference = np.interp(np.arange(height), known, row_light[known])
-    weights = reliable * np.clip((reference[:, None] + 34 - light) / 21, .04, 1)
-    if profile.painted:
-        # Dark pigment has little influence on the estimated illumination.
-        weights *= np.clip((light - reference[:, None] + 29) / 29, .015, 1)
-    sigma = (max(8, height * .023), max(8, width * .067))
-    support = gaussian_filter(weights, sigma)
-    field = gaussian_filter(light * weights, sigma) / np.maximum(support, 1e-6)
-    center_field = (field * mid).sum(axis=1) / np.maximum(mid.sum(axis=1), 1)
-    center_field = np.interp(np.arange(height), known, center_field[known])
-    target = gaussian_filter1d(center_field, sigma[0] * .65)
-    adjustment = np.clip(target[:, None] - field, -21, 72)
-    adjustment *= np.clip(support * 11, 0, 1)
-    collar = np.clip((rows + top - mouth.front_row - 3) / max(10, .024 * height), 0, 1)
-    foot = np.clip((height - 1 - rows) / max(5, .026 * height), 0, 1)
-    fade = collar * foot
-    adjustment *= fade**2 * (3 - 2 * fade)
-    if profile.painted:
-        # Let dark strokes share the lighting correction in proportion to their
-        # luminance so they keep their separation from the underlying glaze.
-        adjustment *= np.clip(light / np.maximum(reference[:, None], 40), .32, 1) * .88
-    return np.clip(pixels + adjustment[:, :, None], 0, 255)
-
-
 def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
-                        side_slope=.0075, side_bounds=None, side_limit=.96, pixels=None,
-                        inset_flanks=False, preserve_painted_seams=False):
-    original_pixels = np.asarray(surface.atlas, dtype=np.float32) if pixels is None or preserve_painted_seams else None
-    if pixels is None:
-        pixels = original_pixels
-    photo_height = pixels.shape[0]
+                        side_slope=.0075, side_bounds=None, side_limit=.96,
+                        detail_photo=None, angular_width=None, broad_sides=False, dense_sides=False,
+                        repeat_sides=True):
+    pixels = np.asarray(detail_photo if detail_photo is not None else surface.atlas, dtype=np.float32)
+    photo_height, photo_width = surface.mask.shape
     left, right = _row_extents(surface, spec)
     depth = np.linspace(0, photo_height - 1, size)
     row = depth
@@ -220,23 +93,20 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
         lip_radius = np.interp(depth + top, sections, neck_radii)[:, None] * .97
         center += (lip_center - center) * weight
         radius += (np.minimum(lip_radius, radius) - radius) * weight
-    def sample(fraction, midpoint=center, half_width=radius, *, source=pixels):
-        if inset_flanks:
-            lateral = np.abs(fraction)
-            # Retain the central photo mapping and steer tangent rays inside
-            # the ceramic before they pick up the dark silhouette boundary.
-            inset = .20 * (np.maximum(lateral - .52, 0) / .48)**2
-            fraction = fraction - np.sign(fraction) * inset
+    def sample(fraction, midpoint=center, half_width=radius):
         x = midpoint + half_width * fraction
         y = np.broadcast_to(row[:, None], x.shape)
+        x = (x + .5) * (pixels.shape[1] / photo_width) - .5
+        y = (y + .5) * (pixels.shape[0] / photo_height) - .5
         return np.stack([
             map_coordinates(channel, [y, x], order=1, mode='nearest')
-            for channel in np.moveaxis(source, -1, 0)
+            for channel in np.moveaxis(pixels, -1, 0)
         ], axis=-1)
 
-    angles = np.linspace(0, 360, size)
-    projection = np.sin(np.radians(angles))
-    atlas = sample(projection)
+    angles = np.linspace(0, 360, angular_width or size)
+    atlas = sample(np.sin(np.radians(angles)))
+    if not repeat_sides:
+        return Image.fromarray(np.clip(np.rint(atlas), 0, 255).astype(np.uint8))
     side_center, side_radius = center, radius
     if side_bounds is not None:
         inner_left, inner_right = [np.interp(row, np.arange(photo_height), edge)[:, None]
@@ -250,18 +120,28 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
         rear = offset[side] > 19
         # One continuous photograph strip crosses each side. Its detail is
         # sampled at a steady rate, even at the point tangent to the camera.
-        side_projection = direction * np.minimum(side_limit, .67 + side_slope * offset[side])
-        patch = sample(side_projection, side_center, side_radius)
+        local = offset[side]
+        strip = .67 + side_slope * local
+        if detail_photo is not None:
+            # A clipped strip repeats one source column across a wedge of the vessel.
+            # Reserve the full strip inside the body, keeping the sampling rate constant.
+            strip -= max(0., strip.max() - side_limit)
+        patch = sample(direction * np.minimum(side_limit, strip),
+                       side_center, side_radius)
+        if dense_sides:
+            # A single, nearly arc-length strip carries the dense brushwork.
+            # Avoid superimposing two sets of high-contrast petals in the core.
+            even_strip = np.interp(local, [-43, -23, 23, 43], [-.57, -.22, .63, .92])
+            denser = sample(direction * even_strip, side_center, side_radius)
+            effective_height = depth / (photo_height - 1)
+            body = np.minimum((effective_height - .36) / .10, (.91 - effective_height) / .085).clip(0, 1)
+            patch += (denser - patch) * (body**2 * (3 - 2 * body))[:, None, None]
         original = atlas[:, side]
-        seam_original, seam_patch = original, patch
-        if preserve_painted_seams:
-            seam_original = sample(projection[side], source=original_pixels)
-            seam_patch = sample(side_projection, side_center, side_radius, source=original_pixels)
         original_low = gaussian_filter(original, (7, 10, 0))
         patch_low = gaussian_filter(patch, (7, 10, 0))
         for overlap, entering in ((front, True), (rear, False)):
             a, b = original[:, overlap], patch[:, overlap]
-            pattern_weight = _overlap_weight(seam_original[:, overlap], seam_patch[:, overlap], entering)
+            pattern_weight = _overlap_weight(a, b, entering)
             tone_weight = np.linspace(0, 1, a.shape[1])[None, :, None]
             tone_weight = tone_weight**2 * (3 - 2 * tone_weight)
             if not entering:
@@ -269,73 +149,34 @@ def angular_photo_atlas(surface, spec=None, size=1536, mouth=None, *,
             a_low, b_low = original_low[:, overlap], patch_low[:, overlap]
             detail = a - a_low + (b - b_low - a + a_low) * pattern_weight
             patch[:, overlap] = a_low + (b_low - a_low) * tone_weight + detail
+        if broad_sides:
+            # A wider strip reads more of the source landscape around 90°,
+            # while the old chart still anchors the front/back silhouettes.
+            wider = np.interp(local, [-26,26], [-.60,side_limit-.045])
+            transition = np.clip((34 - np.abs(local)) / 15, 0, 1)
+            transition = (transition**2 * (3 - 2 * transition))[None, :, None]
+            # Keep the broad landscape variation on the belly. A narrow
+            # neck or a gilded foot is better continued along its own edge.
+            body_fade = np.minimum((depth / (photo_height - 1) - .46) / .11,
+                                   (.86 - depth / (photo_height - 1)) / .08).clip(0, 1)
+            transition = transition * (body_fade**2 * (3 - 2 * body_fade))[:,None,None]
+            variation = sample(direction * wider, side_center, side_radius)
+            patch += (variation - patch) * transition
         atlas[:, side] = patch
     return Image.fromarray(np.clip(np.rint(atlas), 0, 255).astype(np.uint8))
 
 
-def smooth_plain_glaze_normals(mesh, surface, spec):
-    """Shade the round wall from smoothed horizontal sections of the existing mesh."""
-    x, y, z = mesh.vertices.T
-    rows = (1 - y / DISPLAY_HEIGHT) * (surface.mask.shape[0] - 1)
-    left, right = _row_extents(surface, spec)
-    center = gaussian_filter1d((left + right - (surface.mask.shape[1] - 1)) / 2, 12)
-    center_x = np.interp(rows, np.arange(len(center)), center) * DISPLAY_HEIGHT / (len(center) - 1)
-    radial_x = x - center_x
-    radius = np.maximum(np.hypot(radial_x, z), 1e-6)
-    radial = np.column_stack((radial_x / radius, np.zeros_like(y), z / radius))
-    # Weld the normal calculation across UV splits, as the viewer does for GLBs
-    # without an explicit normal attribute.
-    positions, welded = np.unique(np.rint(mesh.vertices * 1e5), axis=0, return_inverse=True)
-    normal_sums = np.zeros_like(positions)
-    for corner in mesh.faces.T:
-        np.add.at(normal_sums, welded[corner], mesh.triangles_cross)
-    original = trimesh.util.unitize(normal_sums)[welded]
-    exterior = np.einsum('ij,ij->i', radial, original) > .45
-    levels = np.linspace(0, DISPLAY_HEIGHT, 121)
-    profile = np.full(len(levels), np.nan)
-    for index, level in enumerate(levels):
-        band = exterior & (np.abs(y - level) < .21)
-        if band.any():
-            profile[index] = np.median(radius[band])
-    good = np.isfinite(profile)
-    slope = gaussian_filter1d(np.interp(levels, levels[good], profile[good]), 3.0, order=1) / (levels[1] - levels[0])
-    radial[:, 1] = -np.interp(y, levels, slope)
-    polished = trimesh.util.unitize(radial)
-    # Blend back to the measured normals at the foot, neck and handle relief.
-    blend = np.clip((y - 1.1) / 1.7, 0, 1) * np.clip((20.4 - y) / 2.1, 0, 1)
-    blend = (blend**2 * (3 - 2 * blend) * exterior)[:, None]
-    mesh.vertex_normals = trimesh.util.unitize(original + (polished - original) * blend)
-
-
-def texture_catalog_mesh(mesh, surface, spec=None, *, size=1536, mouth=None, pale_glaze=None):
+def texture_catalog_mesh(mesh, surface, spec=None, *, size=1536, mouth=None):
     """Use separate texture charts for the exterior, attachments and inside."""
-    atlas = catalog_atlas(surface, spec, size=size, mouth=mouth, pale_glaze=pale_glaze)
+    atlas = catalog_atlas(surface, spec, size=size, mouth=mouth)
     if spec or mouth:
         mouth_start = size + size // 2 + (size // 2 if spec else 0)
         mesh = _texture_charts(mesh, surface, spec, mouth, atlas, size, size // 2, mouth_start)
-    if (spec and spec.get('plain_glaze_texture')) or (pale_glaze and pale_glaze.smooth_wall):
-        smooth_plain_glaze_normals(mesh, surface, spec)
     return attach_photo_texture(mesh, atlas, mesh.visual.uv)
 
 
-def catalog_atlas(surface, spec=None, *, size=1536, mouth=None, pale_glaze=None):
-    attachment = surface.atlas
-    neutral_glaze = None
-    if spec and spec.get('plain_glaze_texture'):
-        pixels, attachment, neutral_glaze = _plain_glaze_sources(surface, spec, mouth)
-        left, right = _row_extents(surface, spec)
-        inset = (right - left) * .15
-        angular = angular_photo_atlas(surface, spec, size, mouth, pixels=pixels,
-                                      side_bounds=np.column_stack((left + inset, right - inset)))
-    elif pale_glaze is not None:
-        pixels = _pale_glaze_source(surface, spec, mouth, pale_glaze)
-        angular = angular_photo_atlas(surface, spec, size, mouth, pixels=pixels,
-                                      inset_flanks=not pale_glaze.painted,
-                                      preserve_painted_seams=pale_glaze.painted)
-        if spec:
-            attachment = Image.fromarray(np.rint(pixels).astype(np.uint8))
-    else:
-        angular = angular_photo_atlas(surface, spec, size, mouth)
+def catalog_atlas(surface, spec=None, *, size=1536, mouth=None):
+    angular = angular_photo_atlas(surface, spec, size, mouth)
     if not spec and not mouth:
         atlas = angular
     else:
@@ -343,13 +184,13 @@ def catalog_atlas(surface, spec=None, *, size=1536, mouth=None, pale_glaze=None)
         # Repeat that part of the texture before starting the attachment chart.
         gutter = size // 2
         attachment_width = size // 2 if spec else 0
-        mouth_strip = _mouth_texture(angular, mouth, surface, neutral_glaze) if mouth else None
+        mouth_strip = _mouth_texture(angular, mouth, surface) if mouth else None
         mouth_start = size + gutter + attachment_width
         atlas = Image.new('RGB', (mouth_start + (mouth_strip.width if mouth_strip else 0), size))
         atlas.paste(angular)
         atlas.paste(angular.crop((1, 0, gutter + 1, size)), (size, 0))
         if spec:
-            inset = attachment.resize((attachment_width, size), Image.Resampling.LANCZOS)
+            inset = surface.atlas.resize((attachment_width, size), Image.Resampling.LANCZOS)
             atlas.paste(inset, (size + gutter, 0))
         if mouth_strip:
             atlas.paste(mouth_strip, (mouth_start, 0))
@@ -358,7 +199,7 @@ def catalog_atlas(surface, spec=None, *, size=1536, mouth=None, pale_glaze=None)
     return Image.open(io.BytesIO(buffer.getvalue()))
 
 
-def _mouth_texture(angular, mouth, surface, neutral_glaze=None):
+def _mouth_texture(angular, mouth, surface):
     """Continue the photo's lip colors over the rim and shade the estimated cavity."""
     pixels = np.asarray(angular, dtype=np.float32)
     size = angular.height
@@ -372,12 +213,7 @@ def _mouth_texture(angular, mouth, surface, neutral_glaze=None):
         row = mouth.inner_row - top
         glaze = np.median(np.asarray(surface.atlas)[row:row + 2, center - span:center + span], axis=(0, 1))
     depth = np.linspace(0, 1, size)[:, None, None]
-    if neutral_glaze is not None:
-        glaze = .30 * glaze + .70 * neutral_glaze
-        lip = np.exp(-depth * 76)
-        shade = .46 + .54 * np.exp(-depth * 4.5)
-        color = (glaze + (rim[None, :, :] - glaze) * lip) * shade
-    elif mouth.profile:
+    if mouth.profile:
         depth *= interior_floor(top, bottom, mouth) - top
         lip = np.exp(-(np.maximum(depth - 2, 0) / 7)**1.5)
         shade = .44 + .56 * np.exp(-depth / 112)

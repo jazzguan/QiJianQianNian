@@ -63,6 +63,7 @@ def reduce_faces(mesh: trimesh.Trimesh, ideal: int = 120_000) -> trimesh.Trimesh
     if total <= ideal:
         return mesh
     was_watertight = bool(mesh.is_watertight)
+    original_euler = mesh.euler_number if was_watertight else None
 
     def boundary_edges(target_mesh):
         return len(trimesh.grouping.group_rows(target_mesh.edges_sorted, require_count=1))
@@ -75,7 +76,7 @@ def reduce_faces(mesh: trimesh.Trimesh, ideal: int = 120_000) -> trimesh.Trimesh
         if len(reduced.faces) <= 1000:
             continue
         if was_watertight:
-            if reduced.is_watertight:
+            if reduced.is_watertight and reduced.euler_number == original_euler:
                 return reduced
         elif boundary_edges(reduced) <= boundary_before * 1.05 + 8:
             # 开放网格用边界边数量衡量：简化不该把开口撕得更大。

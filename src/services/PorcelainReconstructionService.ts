@@ -7,6 +7,7 @@ import type {
   MouthChoice,
   ReconstructTask,
   RefineMode,
+  ReferenceAngle,
 } from '../types/porcelain'
 export function asCurrent(model: ModelInfo): CurrentPorcelain {
   return {
@@ -45,30 +46,31 @@ export const PorcelainReconstructionService = {
   reconstructAgentic(
     image: File,
     engine: AgentEngine,
-    enableMultiview: boolean,
+    aiMultiview: boolean,
     shapePrior: 'auto' | 'flat' = 'auto',
-    reflectionCut?: number,
+    reviewViewsBefore3d = false,
     capture?: CaptureEvidence,
     mouth: MouthChoice = 'auto',
-    maxRefineRounds = 0,
+    outputQuality: 'standard' | 'high' = 'standard',
   ): Promise<ReconstructTask> {
     const body = new FormData()
     body.append('file', image)
     body.append('engine', engine)
-    body.append('enableMultiview', String(enableMultiview))
+    body.append('aiMultiview', String(aiMultiview))
+    body.append('reviewViewsBefore3d', String(reviewViewsBefore3d))
     body.append('shapePrior', shapePrior)
     body.append('mouth', mouth)
-    body.append('maxRefineRounds', String(maxRefineRounds))
-    if (reflectionCut !== undefined) body.append('reflectionCut', String(reflectionCut))
+    body.append('outputQuality', outputQuality)
     if (capture?.risks.length) body.append('capture_risks', capture.risks.join(','))
-    if (engine === 'dgx') for (const [angle, f] of Object.entries(capture?.extraViews ?? {})) {
-      if (f) body.append(angle + '_image', f)
+    const right = capture?.rightImage ?? capture?.sideImage
+    if (right) {
+      body.append(capture?.rightImage ? 'right_image' : 'side_image', right)
+      if (capture?.depthHint !== undefined) body.append('depth_width_ratio_hint', String(capture.depthHint))
+      if (capture?.depthOverride !== undefined) body.append('depth_width_ratio_override', String(capture.depthOverride))
     }
-    if (capture?.sideImage) {
-      body.append('side_image', capture.sideImage)
-      if (capture.depthHint !== undefined) body.append('depth_width_ratio_hint', String(capture.depthHint))
-      if (capture.depthOverride !== undefined) body.append('depth_width_ratio_override', String(capture.depthOverride))
-    }
+    if (capture?.additionalViews?.left) body.append('left_image', capture.additionalViews.left)
+    if (capture?.additionalViews?.back) body.append('back_image', capture.additionalViews.back)
+    if (capture?.additionalViews?.top) body.append('top_image', capture.additionalViews.top)
     return request('/reconstruct/agentic', { method: 'POST', body })
   },
   importModel(body: FormData): Promise<ReconstructTask> {
@@ -80,6 +82,15 @@ export const PorcelainReconstructionService = {
       method: 'POST',
       body: JSON.stringify({ instruction, mode, baseVersion, visualReview }),
     })
+  },
+  regenerateView(taskId: string, angle: ReferenceAngle, guidance?: string): Promise<ReconstructTask> {
+    return request('/models/' + taskId + '/regenerate-view', {
+      method: 'POST',
+      body: JSON.stringify({ angle, guidance }),
+    })
+  },
+  confirmViews(taskId: string): Promise<ReconstructTask> {
+    return request('/models/' + taskId + '/confirm-views', { method: 'POST' })
   },
   getTask(taskId: string): Promise<ReconstructTask> {
     return request('/task/' + taskId)

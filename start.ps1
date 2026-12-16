@@ -16,7 +16,7 @@ if ($Demo) {
     $env:QJQN_OFFLINE_DEMO = '1'
 }
 function Test-BackendRuntime([string]$Runtime, [string[]]$Prefix = @()) {
-    & $Runtime @Prefix -c 'import cv2, httpx, onnxruntime, uvicorn; from app.main import app; from app import agent_pipeline' 2>$null
+    & $Runtime @Prefix -c 'import cv2, httpx, manifold3d, onnxruntime, uvicorn; from app.main import app; from app import agent_pipeline' 2>$null
     return $LASTEXITCODE -eq 0
 }
 $uvicornArgs = @('-m', 'uvicorn', 'app.main:app', '--host', $listenAddress, '--port', "$Port")
@@ -39,7 +39,7 @@ if ((Test-Path -LiteralPath $managedRuntime) -and (Test-BackendRuntime $managedR
 }
 $cpuRuntime = 'cache/agent3d-runtime/Scripts/python.exe'
 if ((Test-Path -LiteralPath $cpuRuntime) -and (Test-BackendRuntime $cpuRuntime)) {
-    Write-Host '使用独立的重建服务环境。已配置的云端引擎与 CPU 轮廓可用。'
+    Write-Host '使用独立的重建服务环境。已配置的云端引擎可用。'
     & $cpuRuntime @uvicornArgs
     exit $LASTEXITCODE
 }

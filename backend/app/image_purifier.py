@@ -1,8 +1,7 @@
 """Agent 2: prepare the front evidence and optional AI-generated reference views."""
-import base64
 import io
 import os
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 import cv2
@@ -10,15 +9,34 @@ import numpy as np
 from PIL import Image, ImageOps
 from scipy.ndimage import gaussian_filter1d, grey_opening, label
 
-from . import tokenhub_image_engine
-from .foreground import model_cache_dir, remove_background
-from .providers import ProviderError, ProviderHTTPError, post_json
+from .image_gen import generate_view, image_gen_status
+from .foreground import remove_background
+from .providers import ProviderError, post_json
 
-ANGLES = {'right': '右侧 90°', 'back': '背面 180°', 'left': '左侧 90°'}
+ANGLES = {'right': '右侧正交 90° 视图', 'back': '背面正交 180° 视图',
+          'left': '左侧正交 90° 视图', 'top': '正上方 90° 俯视图'}
 
 
 def image_edit_configured():
-    return tokenhub_image_engine.is_available() or bool(os.getenv('QJQN_GEMINI_IMAGE_MODEL') and os.getenv('GEMINI_API_KEY'))
+    return image_gen_status()['imageEditConfigured']
+
+
+def usable_reference(meta, *, texture=False):
+    """Keep unverified generated images out of both geometry and texture fusion."""
+    role = meta.get('role')
+    if role in ('exclude', 'reference_only') or (texture and role == 'shape_only'):
+        return False
+    score = meta.get('score')
+    if meta.get('consistent') is False or (score is not None and score < 70):
+        return False
+    if meta.get('source') == 'ai_inferred' and meta.get('provider') != 'user_supplied':
+        return meta.get('consistent') is True and score is not None and score >= 70
+    return True
+
+
+def right_anchor(views, metadata, target):
+    meta = metadata.get('right', {})
+    return views.get('right') if target != 'right' and usable_reference(meta, texture=True) else None
 
 
 def encode_image(image, format='JPEG'):
@@ -27,47 +45,19 @@ def encode_image(image, format='JPEG'):
     return output.getvalue()
 
 
-def _decode(data):
+def _decode(data, *, max_size=960, keep_alpha=False):
     with Image.open(io.BytesIO(data)) as image:
         if image.width * image.height > 25_000_000:
             raise ValueError('参考图像素过大')
-        result = ImageOps.exif_transpose(image).convert('RGB')
-    result.thumbnail((960, 960))
+        mode = 'RGBA' if keep_alpha and ('A' in image.getbands() or 'transparency' in image.info) else 'RGB'
+        result = ImageOps.exif_transpose(image).convert(mode)
+    result.thumbnail((max_size, max_size))
     return result
 
 
 def _edit(prompt, *images):
-    if tokenhub_image_engine.is_available():
-        image_bytes, hosted_url = tokenhub_image_engine.edit(prompt, images)
-        try:
-            return _decode(image_bytes), hosted_url
-        except (ValueError, OSError):
-            raise ProviderError('TokenHub 图像编辑服务没有返回可读取的参考图') from None
-    key = os.getenv('GEMINI_API_KEY', '')
-    model = os.getenv('QJQN_GEMINI_IMAGE_MODEL', '')
-    base = os.getenv('GOOGLE_GEMINI_IMAGE_BASE_URL') or os.getenv('GOOGLE_GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com')
-    parts = [{'text': prompt}]
-    parts.extend({'inlineData': {'mimeType': 'image/jpeg',
-                                 'data': base64.b64encode(image).decode('ascii')}} for image in images)
-    url = f"{base.rstrip('/')}/v1beta/models/{model}:generateContent"
-    body = {'contents': [{'parts': parts}], 'generationConfig': {'responseModalities': ['TEXT', 'IMAGE']}}
-    try:
-        response = post_json(url, body, {'x-goog-api-key': key}, key, timeout=90)
-    except ProviderHTTPError as exc:
-        message = str(exc).lower()
-        if exc.status_code not in {400, 422} or not any(word in message for word in ('modalit', '模态')):
-            raise
-        # Retry only an explicit pre-generation modality rejection.
-        response = post_json(url, {**body, 'generationConfig': {'responseModalities': ['IMAGE']}},
-                             {'x-goog-api-key': key}, key, timeout=90)
-    try:
-        for part in response['candidates'][0]['content']['parts']:
-            data = part.get('inlineData') or part.get('inline_data')
-            if data and not part.get('thought'):
-                return _decode(base64.b64decode(data['data'], validate=True)), None
-    except (KeyError, IndexError, TypeError, ValueError, OSError):
-        pass
-    raise ProviderError('图像编辑服务没有返回有效参考图')
+    result = generate_view(prompt, list(images), _post=post_json)
+    return _decode(result.data), result.hosted_url
 
 
 @lru_cache(maxsize=1)
@@ -105,7 +95,7 @@ def _birefnet_mask(logits):
 
 def _segment(image):
     warnings = []
-    cache = model_cache_dir()
+    cache = Path(os.getenv('U2NET_HOME', ''))
     bundled = cache / 'BiRefNet-general-epoch_244.onnx'
     path = os.getenv('QJQN_BIREFNET_ONNX') or (str(bundled) if bundled.is_file() else None)
     if path:
@@ -199,8 +189,11 @@ def _has_side_notch(mask, x, y):
     return False
 
 
-def _foreground(image, diagnosis=None, *, manual_cut=None):
-    mask, method, warnings = _segment(image)
+def _foreground(image, diagnosis=None, *, manual_cut=None, require_intact_outline=True):
+    if image.mode == 'RGBA' and image.getchannel('A').getextrema()[0] < 128:
+        mask, method, warnings = np.asarray(image.getchannel('A')) > 128, '原照透明前景', []
+    else:
+        mask, method, warnings = _segment(image.convert('RGB'))
     cut = None
     if diagnosis is not None:
         local = None
@@ -235,21 +228,22 @@ def _foreground(image, diagnosis=None, *, manual_cut=None):
     y, x = np.where(mask)
     if np.ptp(y) < 20 or np.ptp(x) < 10 or mask.mean() < .015:
         raise ValueError('器物前景太小，请上传完整入镜的照片')
-    if method in {'U2NetP', 'GrabCut'} and _has_side_notch(mask, x, y):
+    if require_intact_outline and method in {'U2NetP', 'GrabCut'} and _has_side_notch(mask, x, y):
         raise ValueError('备用分割在器身边缘留下明显缺口。已暂停出模，请启用 BiRefNet 或换用器身边缘清晰的照片。')
     rgba = image.convert('RGBA')
     rgba.putalpha(Image.fromarray(mask.astype(np.uint8) * 255))
     return rgba, method, warnings, cut
 
 
-def _frame(foreground, size=800):
+def _frame(foreground, size=800, *, transparent=False):
     foreground = foreground.crop(foreground.getbbox())
     margin = round(size * .08)
     available = size - 2 * margin
     scale = available / max(foreground.size)
     resized = foreground.resize(tuple(max(1, round(n * scale)) for n in foreground.size), Image.Resampling.LANCZOS)
-    image = Image.new('RGB', (size, size), '#f0efeb')
-    image.paste(resized, ((size-resized.width)//2, (size-resized.height)//2), resized.getchannel('A'))
+    image = Image.new('RGBA' if transparent else 'RGB', (size, size), (240, 239, 235, 0) if transparent else '#f0efeb')
+    image.paste(resized, ((size-resized.width)//2, (size-resized.height)//2),
+                None if transparent else resized.getchannel('A'))
     return image
 
 
@@ -278,7 +272,7 @@ def measure_paired_depth(front, side):
 
 
 def purify(original, diagnosis, *, cloud=False, instruction=None, manual_cut=None):
-    image = _decode(original)
+    image = _decode(original, keep_alpha=True)
     warnings = []
     defects = [name for key, name in (
         ('hasReflection', '桌面倒影'), ('hasWatermark', '画面水印'),
@@ -291,18 +285,15 @@ def purify(original, diagnosis, *, cloud=False, instruction=None, manual_cut=Non
     except ValueError as exc:
         local_error = exc
         cut = None
-    if can_edit:
-        defect_text = '、'.join(defects) if defects else '仅移除明确可见的后加水印、桌面倒影或展柜反光；没有这些干扰时保持原图'
-        boxes = diagnosis.get('watermarkBoxes') or []
-        location_text = f' 水印归一化位置框：{boxes}。' if boxes else ''
+    if can_edit and (defects or instruction):
         prompt = ('生成一张同一件瓷器的标准正视修复参考图，浅灰纯色背景，完整保留器足、口沿、附件开孔和原图纹饰。'
                   '移除下列干扰，禁止补画原图清楚展示的纹饰或铭文，输出一张完整器物图。'
-                  f'干扰：{defect_text}。位置：{diagnosis["regions"]}。{location_text}')
+                  f'干扰：{defects}。位置：{diagnosis["regions"]}。')
         if instruction:
             prompt += f'定向修改要求：{instruction}'
         try:
             reference = image.crop((0, 0, image.width, cut['row'])) if cut else image
-            generated, _ = _edit(prompt, encode_image(reference))
+            generated, _ = _edit(prompt, encode_image(reference.convert('RGB')))
             edited_front, edited_method, edited_warnings, _ = _foreground(generated)
             return edited_front, edited_method, True, warnings + edited_warnings, cut
         except ProviderError:
@@ -315,8 +306,6 @@ def purify(original, diagnosis, *, cloud=False, instruction=None, manual_cut=Non
             warnings.append('编辑图无法提取器物，改用原照片前景')
     if local_error is not None:
         raise local_error
-    if diagnosis.get('hasWatermark') and not can_edit:
-        warnings.append('为避免涂抹瓷器纹饰，本地未强行去除水印；可配置图像编辑 API 完成净化')
     return front, method, False, warnings, cut
 
 
@@ -324,38 +313,120 @@ def cloud_front(front):
     return encode_image(_frame(front))
 
 
-def synthesize(front, diagnosis, instruction=None):
-    if not image_edit_configured():
-        raise ProviderError('图像编辑服务尚未配置')
-    ratio = diagnosis['depthRatio']
-    if ratio is None and diagnosis['flatProfile']:
-        ratio = .33
+def generate_reference(front, diagnosis, angle, *, anchor=None, guidance=None, recipe=None, prefer_hosted=False,
+                       save_source=None):
+    from .vision_agent import validate_generated_view
+
+    source = cloud_front(front)
+    recipe = recipe or {}
+    ratio = (diagnosis.get('sideEvidence') or {}).get('ratio')
     prior = f'器型：{diagnosis["type"]}。附件：{diagnosis["attachments"]}。'
     if ratio:
         prior += f'侧视厚度约为正面宽度的 {ratio:.0%}。'
-    if diagnosis['axisSymmetric'] is True:
+    if diagnosis.get('axisSymmetric') is True:
         prior += '主体参考旋转对称，按可见证据摆放附件。'
-    source = cloud_front(front)
-    # A shared reference keeps glaze, scale and parts consistent across generations.
-    views, hosted = {}, {}
-    for view, angle in ANGLES.items():
-        prompt = (f'第一张是正面参考，输出同一器物的单张正投影{angle}。{prior}'
-                  '同一釉色、同一器足与器口和附件数量，禁止添加新装饰和文字。'
-                  '保持垂直、等尺度、器物完整居中，浅灰纯色背景，无地面倒影。')
-        if views:
-            prompt += '第二张是已推断的右视图，仅供结构与釉色一致性参考。'
-        if instruction:
-            prompt += f'定向修改要求：{instruction}'
-        generated, url = _edit(prompt, source, *([views['right']] if views else []))
-        views[view] = encode_image(ImageOps.pad(generated, (800, 800), color='#f0efeb'))
-        if url:
-            hosted[view] = url
-    return views, hosted
+    prompt = (f'第一张是正面参考，输出同一器物的单张正投影{ANGLES[angle]}。{prior}'
+              '只移动相机。保持口沿厚度、颈肩转折高度、足部、釉色、残损、附件数量和相对粗细。'
+              '保留可见不对称，不把正面图案直接复制到背面。看不到的地方仅延续基础釉色，不增加纹样、部件或文字。'
+              '器物完整居中，保持垂直与等尺度，浅灰纯色背景，无地面倒影。')
+    if recipe.get('preservationNotes'):
+        prompt += '同件实拍中需要保留的特征为' + recipe['preservationNotes']
+    if recipe.get('attachmentType') == 'hanging_rings':
+        prompt += '分别表现与主体连接的固定耳和穿过耳孔的独立垂环。保留遮挡关系和可见间隙，不把垂环画成器壁浮雕。'
+    if anchor is not None:
+        prompt += '第二张是右侧参考图，用于保持器型与釉色一致。'
+    if angle == 'top':
+        prompt += '镜头垂直向下，清楚展示薄口沿、内腔或真实盖钮。'
+        if recipe.get('mouthExpected') == 'open':
+            prompt += '清晰展示空心敞口和内壁素釉，禁止画作封闭圆盖。'
+        if recipe.get('hasGoldRim'):
+            prompt += '保留口沿窄金边。'
+    if guidance:
+        prompt += f'定向修改要求：{guidance}'
+    inputs = [source, *([cloud_front(open_reference(anchor))] if anchor is not None else [])]
+
+    def rank(meta):
+        return (meta['consistent'] is True and (meta['score'] or 0) >= 70, meta['score'] or 0)
+
+    best = None
+    attempts = 0
+    for _ in range(2):
+        attempts += 1
+        try:
+            result = generate_view(prompt, inputs, prefer_hosted=prefer_hosted)
+            source_image = _decode(result.data, max_size=2048 if save_source else 960, keep_alpha=bool(save_source))
+            foreground, method, warnings, _ = _foreground(source_image, require_intact_outline=False)
+            framed = _frame(foreground, transparent=True)
+            data = encode_image(framed, 'PNG')
+            review = validate_generated_view(source, cloud_front(framed), angle, recipe)
+        except (ProviderError, ValueError) as exc:
+            if best is not None:
+                break
+            if attempts == 2:
+                raise ProviderError('参考图生成或前景提取失败') from exc
+            continue
+        candidate = (data, result.hosted_url, {
+            'source': 'ai_inferred', 'score': review['score'], 'provider': result.provider,
+            'warning': '；'.join([*warnings, *review['defects']]) or None,
+            'consistent': review['consistent'], 'segmentation': method, 'mouthExpected': review.get('mouthExpected'),
+        })
+        if best is None or rank(review) > rank(best[2]):
+            best = candidate
+            best_foreground = foreground
+        if review['score'] is None or (review['consistent'] and review['score'] >= 70):
+            break
+        prompt += '。纠偏要求：' + (review['retryGuidance'] or '严格对照原件器口、肩线、器足和附件')
+    best[2]['attempts'] = attempts
+    if save_source is not None and best[2]['consistent'] is True and (best[2]['score'] or 0) >= 70:
+        best[2]['partSourceUrl'] = save_source(best_foreground)
+    return best
+
+
+def open_reference(data):
+    with Image.open(io.BytesIO(data)) as image:
+        return image.convert('RGBA')
+
+
+def synthesize(front, diagnosis, instruction=None, *, side=None, side_uploaded=False, recipe=None, on_view=None,
+               prefer_hosted=False, real_references=None, generate_ai=True, include_top=True, save_part_source=None):
+    views, hosted, meta = {}, {}, {}
+    real_references = dict(real_references or {})
+    if side is not None or side_uploaded:
+        real_references.setdefault('right', (side, {}))
+    recipe = recipe or {}
+    for angle, (photo, details) in real_references.items():
+        meta[angle] = {'source': 'real_photo', 'score': None, 'attempts': 0, 'provider': None,
+                       'role': recipe.get('viewRoles', {}).get(angle, 'shape_texture'),
+                       'warning': '实拍前景未通过核验，仅供预览' if photo is None else None, **details}
+        if photo is not None:
+            views[angle] = encode_image(_frame(photo, transparent=True), 'PNG')
+            if save_part_source is not None and angle in ('left', 'right'):
+                meta[angle]['partSourceUrl'] = save_part_source(angle, photo)
+    for angle in ANGLES:
+        if angle == 'top' and not include_top and angle not in real_references:
+            continue
+        if angle not in meta and generate_ai and angle in recipe.get('generateAngles', ANGLES) and image_edit_configured():
+            try:
+                save_source = (partial(save_part_source, angle)
+                               if save_part_source is not None and angle in ('left', 'right') else None)
+                data, url, meta[angle] = generate_reference(
+                    front, diagnosis, angle, anchor=right_anchor(views, meta, angle),
+                    guidance=instruction, recipe=recipe,
+                    prefer_hosted=prefer_hosted, save_source=save_source)
+                views[angle] = data
+                if url:
+                    hosted[angle] = url
+            except ProviderError:
+                meta[angle] = {'source': 'ai_inferred', 'score': None, 'attempts': 2, 'provider': None,
+                               'warning': '该视角生成失败'}
+        if on_view and angle in meta:
+            on_view(angle, views.get(angle), hosted.get(angle), meta[angle])
+    return views, hosted, meta
 
 
 def view_grid(front, views):
-    grid = Image.new('RGB', (960, 240), '#f0efeb')
-    for index, data in enumerate([cloud_front(front), *(views[key] for key in ANGLES)]):
-        with Image.open(io.BytesIO(data)) as image:
-            grid.paste(image.resize((240, 240), Image.Resampling.LANCZOS), (index * 240, 0))
+    grid = Image.new('RGB', (240 * (1 + len(views)), 240), '#f0efeb')
+    images = [_frame(front), *(_frame(open_reference(views[key])) for key in ANGLES if key in views)]
+    for index, image in enumerate(images):
+        grid.paste(image.resize((240, 240), Image.Resampling.LANCZOS), (index * 240, 0))
     return grid

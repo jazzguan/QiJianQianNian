@@ -34,7 +34,7 @@ def main():
         resp = s.post(
             f"{BASE}/api/engine-compare",
             files={"file": (IMAGE.name, fh, "image/jpeg")},
-            data={"engines": "triposr,hunyuan"},
+            data={"engines": "hunyuan"},
         )
     print("创建对比:", resp.status_code, resp.text)
     resp.raise_for_status()

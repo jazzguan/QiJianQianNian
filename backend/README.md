@@ -1,6 +1,6 @@
 # 后端运行与 API
 
-后端采用 FastAPI、SQLite、Gemini、Atria 与 GPU 加速的 TripoSR。安装和启动步骤见项目根目录 README。
+后端采用 FastAPI、SQLite、Gemini、Atria 与 GPU 加速的 Hunyuan3D-2mini。安装和启动步骤见项目根目录 README。
 
 ## 接口
 
@@ -28,26 +28,40 @@
 
 完整字段定义可在服务启动后访问 /docs 。
 
-`/api/recognize` 是独立的云端视觉识别接口，需要 Gemini 配置；`/api/reconstruct` 仅把视觉识别作为可选增强，不以云端密钥作为本地 TripoSR 重建的前置条件。
+`/api/recognize` 是独立的云端视觉识别接口，需要 Gemini 配置；`/api/reconstruct` 仅把视觉识别作为可选增强，不以云端密钥作为本地 Hunyuan3D-2mini 重建的前置条件。
 
-服务默认在启动后通过后台线程预热三维模型，不阻塞文物库等普通请求。`/health` 的 `triposrModel` 字段提供 `idle/loading/ready/error` 状态、当前阶段和设备信息；重建任务也会显示等待预热、图像分割、结构推理和网格提取阶段。设置 `QJQN_PRELOAD_MODELS=false` 可关闭启动预热。
+服务默认在启动后通过后台线程预热三维模型，不阻塞文物库等普通请求。`/health` 的 `hunyuanModel` 字段提供 `idle/loading/ready/error` 状态、当前阶段和设备信息；重建任务也会显示等待预热、图像分割、结构推理和网格提取阶段。设置 `QJQN_PRELOAD_MODELS=false` 可关闭启动预热。
 
 ## Porcelain-Agent3D
 
-在「瓷器三维复原」选择「智能体重建」。自动模式优先选择已配置的云端引擎，再选择可用的本地生成引擎或 CPU 轮廓。选择「离线轮廓」可在无外网环境完成前景提取、生成、四视图质检、版本对比和快修。重建记录可从同页重新打开。
+从「三维重建」上传正面照，可另传左右侧、背面和俯视实拍。自动模式先检查本机权重和已配置的服务。视觉模型根据器型、保存状态和可用照片建议引擎，系统在前景提取和视角核验后再做选择。标准档有合格侧照或背照时可选本地混元 2mv Turbo。没有适用的模型建议时，依次尝试腾讯云混元、Tripo、可用的 Turbo 和本地混元 2mini。指定引擎时保留用户的选择。工作台的能力状态来自 `GET /health`。
 
-- `POST /api/reconstruct/agentic` 接收 multipart `file`。可选 `engine=auto|hunyuan_cloud|tripo_cloud|hunyuan|triposr|silhouette`、`enableMultiview=true`、`maxRefineRounds=0..2`、`shapePrior=auto|flat`、`height`（厘米）。单张正面图无法直接观察厚度，已知器型是扁壶时可选 `flat`，这会将侧厚纳入质检和返工。返回任务 ID，按原有流程轮询。
-- `GET /api/task/{id}` 附带 `agentTrace`、`diagnosis`、`versions`、`currentVersion` 和 `refinement`。自动返工会保留候选版本，并根据严重缺陷和可比较的评分发布当前版本。
-- `POST /api/models/{id}/refine` 接收 JSON `instruction`、`mode=auto|fast|deep`、可选 `baseVersion`。返回 HTTP 202，轮询任务的 `refinement.status`。快修保留现有材质，再算几何分。重绘需要云端 3D 和图像编辑模型，并会生成新版本。
-- 任务文件位于 `outputs/<taskId>.agent/`。净化和渲染图片、GLB 和热力图通过原有私有文件接口提供。真实原图与侧背合成图分别留存，热力图根据原图朝向估计可观测性。
+- `POST /api/reconstruct/agentic` 接收 multipart `file`，可选 `side_image`、`engine`、`aiMultiview`、`reviewViewsBefore3d`、`shapePrior` 和 `height`。旧字段 `enableMultiview` 仍可传入。
+- **单张实拍自动筛选**。默认关闭 AI 补图。上传一张正面照，选自动引擎和标准档，勾选「允许按需补图」，保持预览关闭，启用视觉导演。对应参数为 `engine=auto`、`outputQuality=standard`、`aiMultiview=true`、`reviewViewsBefore3d=false`、`maxRefineRounds>0`。需要配置视觉和生图接口，且本地混元 2mini 和 2mv Turbo 均可用。服务使用项目的生图接口，独立于聊天会话。
+- 仅对判断为完整、且视觉规划明确需要额外视角的器物尝试。按规划顺序最多选一个侧面或背面。生图不合格时可按纠偏意见重试一次。视觉结果必须同时为一致且达到 70 分，才会额外生成 Turbo 白模。无法复核、未选角度、检测到残损、缺少双引擎或优先云端时走原照路径。手动预览、指定引擎和上传多张实拍仍使用各自的参考图流程。
+- 比较时统一投影到实拍坐标系，检查闭合性、分件、器口、耳孔、正面整体和左右分段轮廓。补图候选的轮廓 IoU 至少要提升 0.5 个百分点。自动筛选的推断图只用于试建形，不能用于开孔、贴图或充当验收照片。可在 `recipe.singlePhotoCheck` 查看所选角度、采用与否、原因及可用的轮廓指标。IoU 仅描述眼前这张照片的轮廓吻合程度，不能推断背面或内部是否真实。
+- 选择 `engine=hunyuan_mv_turbo` 可直接生成多视角白模。正面使用 `file`，右侧、左侧和背面分别使用 `side_image`、`left_image`、`back_image`，至少提交一个可用的辅助视角。实际参与形状推理的视角见 `shapeInputAngles`。将腾讯发布的 Turbo 子目录中的 `config.yaml` 与 `model.fp16.safetensors` 放入 `cache/hy3dgen/tencent/Hunyuan3D-2mv/hunyuan3d-dit-v2-mv-turbo/`。 [腾讯 2mv Turbo 权重](https://huggingface.co/tencent/Hunyuan3D-2mv/tree/main/hunyuan3d-dit-v2-mv-turbo)
+- 开启预览后，`GET /api/task/{id}` 返回 `awaiting_review`。通过 `POST /api/models/{id}/regenerate-view` 提交 `angle` 与可选 `guidance`，轮询 `viewOperation.status`。使用 `POST /api/models/{id}/confirm-views` 确认并恢复 3D 生成。
+- 完成后通过 `GET /api/model/{id}` 查看模型。任务和模型返回 `recipe`、`viewMeta`、`toolTrace`、`versions` 与 `currentVersion`。AI 补全图带有独立来源标记，实拍侧图不会被重画。
+- `recipe.condition` 标记保存状态。残损件关闭自动补图、规整和附件重造。辅助图的 `role` 分为形状和贴图、仅形状、仅观察、排除。俯视图不进入多视角形状推理。未经一致性核验的自动生成图不进入形状或贴图融合。
+- `status=success` 表示已保存可打开的版本。查看最后一条带 `stagePassed` 的记录判断视觉复核结果。白模阶段未通过时暂停自动贴图，保留已获采纳的局部修改。无视觉服务或关闭导演循环时不产生这份阶段结论。
+- [跨器型验证记录和复测命令](../docs/三维重建跨器型自动化验证.md)列出三组真实样本、独立复核和本地 GPU 复测的区别。使用 `eval_transfer.py --live` 会把指定样本提交给配置的视觉服务，`--local-probe` 只读既有判断并在本地重新出模。
+- `POST /api/models/{id}/refine` 接收 `instruction` 和可选 `baseVersion`。需要 VLM 视觉导演已配置，提交后轮询 `refinement.status`。前景、参考图、局部特写和 GLB 通过私有文件接口访问。
 
-按 [.env.example](.env.example) 配置服务端密钥。高精分割加载本地 BiRefNet General 的 ONNX 权重，权重不可用时使用已缓存的 U2NetP 或 GrabCut。Gemini 图像模型按 `QJQN_GEMINI_IMAGE_MODEL` 启用。云端 3D 会产生按供应商计量的任务。需要云端原图直出对照时，向旧入口 `POST /api/reconstruct` 显式传入相同云引擎。供应商接口见 [腾讯混元 3D Pro](https://cloud.tencent.com/document/api/1804/123447)、[Tripo OpenAPI](https://developers.tripo3d.ai/en/docs/introduction) 和 [Gemini 图像生成](https://ai.google.dev/gemini-api/docs/image-generation)。
+按 [.env.example](.env.example) 在后端配置 VLM、生图与商业 3D 服务。BiRefNet General 的 ONNX 权重可通过 `QJQN_BIREFNET_ONNX` 指定，权重不可用时回退到已缓存的 U2NetP 或 GrabCut。TokenHub 3D 接收已托管的辅助图 URL，配置 TC3 时可提交本地净化图像。俯视辅助图留在后端，用于器口核验和本地融合。 [TokenHub 混元 3D](https://cloud.tencent.com/document/product/1823/137181) · [腾讯云混元 3D Pro](https://cloud.tencent.com/document/api/1804/123447) · [Tripo 多视角接口](https://developers.tripo3d.com/en/docs/generation-multiview-to-model/standard)
 
-使用 `python -m unittest test_agentic_api -v` 跑 API 自测。批量评测脚本 [agent3d_eval.py](agent3d_eval.py) 使用测试账号登录，可从清单读取照片并写出 CSV。默认只跑 CPU 离线路径。四组消融使用 `--groups triposr,hunyuan,cloud-direct,agentic --cloud-engine hunyuan_cloud`，其中后两组共用云端基座。可加 `--render-dir <目录>` 同时生成各组四视图与横向拼图。CSV 中的几何分和轮廓 IoU 是系统指标，人工盲评和真实环拍误差需要独立标注。
+使用 `python -m unittest test_agentic_api test_image_gen test_vision_agent test_multiview_texture` 验证模拟闭环和贴图。配置付费服务后，可用 [agent3d_eval.py](agent3d_eval.py) 跑三维重建对照，按任务书复核清粉彩双耳瓶、P04 青花短耳罐及单色釉样品的纹饰、耳根和器口。
 
-TokenHub 用户在 `backend/.env` 配置 `TOKENHUB_API_KEY` 即可选择「腾讯云混元 3D Pro」。默认使用广州接入点和 `hy-3d-3.1`。要启用 TokenHub 辅助视图，可再配置 `QJQN_TOKENHUB_IMAGE_MODEL=hy-image-v3.5-preview`，让云端 3D 直接使用该图像模型返回的临时图片 URL。现有 TC3 路径继续支持直接提交辅助视图。 [TokenHub 混元 3D 调用指南](https://cloud.tencent.com/document/product/1823/137181) · [Hy-Image 图像接口](https://cloud.tencent.com/document/product/1823/135745)
+首次在答辩机或新检出的工作目录运行时，先下载 [演示数据 ZIP](https://github.com/jazzguan/QiJianQianNian/releases/tag/reconstruction-demo-2026-12-10)。压缩包包含同一个演示账号的重建记录、原图、各版本 GLB、质检图、收藏和学习事件。使用已安装项目后端依赖的 Python，在项目根目录执行以下命令。
 
-本地答辩机可使用 `./start.ps1 -Demo` 打开隔离的演示数据库和模型缓存。账号和密码保存于本机 `backend/cache/agent3d-demo/查看账号.txt`。在「瓷器三维复原」展开「智能体重建记录」可回看已预置的结果。演示模式在启动时关闭云端凭证和预热。
+```powershell
+python backend/demo_fixture.py restore .\reconstruction-demo.zip
+.\start.ps1 -Demo
+```
+
+恢复时根据提示设置本机密码，然后用 `reconstruction-demo` 登录。在「三维重建」展开「智能体重建记录」即可查看成品。首选本机已有的演示库时可直接启动 `start.ps1 -Demo`。恢复脚本会保留已有目录并拒绝覆盖。分享包中的记录会归入新建的本机账号，密码和已有会话由本机独立管理。
+
+更新测试快照时，可用 `python backend/demo_fixture.py export reconstruction-demo.zip --username <本机演示用户名>` 导出该账号的数据。演示模式在启动时关闭云端凭证和预热。
 
 ## 数据
 
@@ -61,8 +75,8 @@ TokenHub 用户在 `backend/.env` 配置 `TOKENHUB_API_KEY` 即可选择「腾�
 
 ## 模型与形态
 
-TripoSR 默认自动选择 CUDA，未检测到兼容 GPU 时回退 CPU；默认等值面分辨率128。U2NetP 由轻量 ONNX Runtime 会话直接执行并在进程内复用，避免 rembg 默认导入 PyMatting/Numba 带来的长时间初始化。完整网格用于几何测量，浏览版本简化至最多18,000面；两个版本均嵌入原照片的正面纹饰贴图。三维展示统一高度30；实际馆藏尺寸保留在measurementsText。
+Hunyuan3D-2mini 使用 CUDA 推理。U2NetP 由轻量 ONNX Runtime 会话直接执行并在进程内复用，避免 rembg 默认导入 PyMatting/Numba 带来的长时间初始化。完整网格用于几何测量，浏览版本简化至最多18,000面；两个版本均嵌入原照片的正面纹饰贴图。三维展示统一高度30；实际馆藏尺寸保留在measurementsText。
 
 photo_surface.py将正面照片投影到模型，并关于前后分界平面镜像到背面，按器物高度和水平曲面位置计算UV，保持侧面衔接。GLB采用KHR_materials_unlit，避免照片中已有的明暗被二次照明改变。update_surfaces.py可在本机为已下载的馆藏及已完成的上传模型重新生成纹理，无需再次调用云端服务。
 
-热力图以表面法线和假设相机方向计算可观测性指标。TripoSR 源码与许可证从[官方仓库](https://github.com/VAST-AI-Research/TripoSR)下载；setup_triposr.py 在源码目录增加 scikit-image marching cubes 的 CPU 适配模块。
+热力图以表面法线和假设相机方向计算可观测性指标。

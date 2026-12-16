@@ -29,9 +29,9 @@ const features = [
   },
   {
     no: "叁",
-    title: "形态对比",
-    desc: "把两件瓷器放在一起比较",
-    to: "/comparison",
+    title: "器型图谱",
+    desc: "一张图看懂千年器形的谱系",
+    to: "/shape-space",
   },
   {
     no: "肆",
