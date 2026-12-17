@@ -1,0 +1,103 @@
+{
+  "file": "agent.glb",
+  "input": "photos/hero-meiping-clean.jpg",
+  "engine": "hunyuan",
+  "version": "v1",
+  "mouth": "open",
+  "glbSHA256": "1190435ea72c251be4c7d246cb8acb11da4ef53f441df6dec0507a3d274ef39c",
+  "imageSHA256": "378ef494722fb047da14e10e629336e8d7447ce6aab6cd0b6b124e99cd66b813",
+  "report": {
+    "vertices": 60000,
+    "faces": 119996,
+    "watertight": true,
+    "bbox": [
+      18.273,
+      30.001,
+      19.199
+    ],
+    "observedRatio": 0.201,
+    "inferredRatio": 0.643,
+    "elapsedMs": 133452,
+    "note": "不确定度为基于可观测性（法线朝向）的启发式估计，非真实概率置信度；背面/底部为模型推断区域。正面纹饰由上传照片投影，背面采用正面镜像纹理。",
+    "textureDimensions": [
+      [
+        3315,
+        1536
+      ]
+    ]
+  },
+  "quality": {
+    "version": 1,
+    "engine": "hunyuan",
+    "score": 96.1,
+    "grade": "优",
+    "items": {
+      "structure": {
+        "name": "结构完整",
+        "note": "水密性、退化面与法线一致性",
+        "weight": 0.3,
+        "score": 100.0,
+        "detail": {
+          "watertight": true,
+          "windingConsistent": true,
+          "degenerateRatio": 0.0,
+          "eulerNumber": 2
+        }
+      },
+      "silhouette": {
+        "name": "轮廓保真",
+        "note": "模型正投影与照片轮廓的交并比",
+        "weight": 0.3,
+        "score": 99.0,
+        "detail": {
+          "iou": 0.9903,
+          "projectedPixels": 27093,
+          "referencePixels": 27024,
+          "resolution": [
+            159,
+            256
+          ],
+          "samples": 325632
+        }
+      },
+      "texture": {
+        "name": "纹理质量",
+        "note": "贴图密度落在理想区间内的表面积占比",
+        "weight": 0.15,
+        "score": 95.3,
+        "detail": {
+          "wellTexturedArea": 0.953,
+          "stretchP90": 1.698,
+          "stretchP10": 0.683,
+          "texturedFaces": 117063
+        }
+      },
+      "evidence": {
+        "name": "证据充分",
+        "note": "由照片直接观测到的表面占比",
+        "weight": 0.15,
+        "score": 80.5,
+        "detail": {
+          "observedRatio": 0.201,
+          "inferredRatio": 0.643,
+          "singleViewBaseline": 0.25
+        }
+      },
+      "economy": {
+        "name": "网格经济",
+        "note": "面数是否适合实时浏览",
+        "weight": 0.1,
+        "score": 100.0,
+        "detail": {
+          "faces": 119996,
+          "idealRange": [
+            20000,
+            120000
+          ]
+        }
+      }
+    },
+    "method": "结构30 + 轮廓30 + 纹理15 + 证据15 + 经济10，缺项计0并标注"
+  },
+  "review": "本地离线几何检查，未调用视觉服务"
+}

@@ -13,8 +13,8 @@ const load = async () => {
       weight: '100 900',
     });
     const [s, n] = await Promise.all([serif.load(), sans.load()]);
-    document.fonts.add(s);
-    document.fonts.add(n);
+    (document.fonts as FontFaceSet & {add(font: FontFace): void}).add(s);
+    (document.fonts as FontFaceSet & {add(font: FontFace): void}).add(n);
     await document.fonts.ready;
   } catch (e) {
     console.error('font load', e);

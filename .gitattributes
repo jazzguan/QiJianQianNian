@@ -1,0 +1,7 @@
+/video/out/*.mp4 filter=lfs diff=lfs merge=lfs -text
+/video/out/v6/** filter=lfs diff=lfs merge=lfs -text
+/video/out/v7/** filter=lfs diff=lfs merge=lfs -text
+/video/out/v8/** filter=lfs diff=lfs merge=lfs -text
+/video/remotion/public/v6/generated/** filter=lfs diff=lfs merge=lfs -text
+/video/remotion/public/v7/generated/** filter=lfs diff=lfs merge=lfs -text
+/video/remotion/public/v8/generated/** filter=lfs diff=lfs merge=lfs -text

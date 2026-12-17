@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { explainProfiles, getProfile } from "../../api/profiles";
 import { PorcelainViewer } from "../../components/PorcelainViewer";
 import type {
@@ -357,9 +357,11 @@ export function ShapeSpace() {
           .includes(term.toLowerCase().trim())),
   );
   const selected = url.get("item") ?? filtered[0]?.id ?? "";
-  const currentQuery = sketch ?? latest?.search;
+  const {state} = useLocation();
+  const studioSearch: SearchResult | undefined = state?.studioSearch;
+  const currentQuery = sketch ?? studioSearch ?? latest?.search;
   function choose(id: string) {
-    setUrl({ item: id }, { replace: true });
+    setUrl({ item: id }, { replace: true, state });
   }
   return (
     <ProfilePage
@@ -415,6 +417,14 @@ export function ShapeSpace() {
                   </select>
                 </label>
               </div>
+              {studioSearch && !sketch && <div className="my-4 rounded-lg bg-[#eee5d6] px-4 py-3">
+                <h3 className="text-lg text-[#285c54]">工作台轮廓 · 相似馆藏</h3>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {studioSearch.matches.map(item=><button className="btn-ghost" key={item.id} onClick={()=>choose(item.id)}>
+                    {item.dynasty} · {item.name}
+                  </button>)}
+                </div>
+              </div>}
               <FormMap
                 full={items}
                 visible={filtered}

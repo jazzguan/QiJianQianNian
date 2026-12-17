@@ -1,0 +1,149 @@
+{
+  "vertices": 54998,
+  "faces": 110000,
+  "watertight": true,
+  "bbox": [
+    16.565,
+    30.0,
+    17.798
+  ],
+  "observedRatio": 0.179,
+  "inferredRatio": 0.653,
+  "elapsedMs": 112125,
+  "note": "不确定度为基于可观测性（法线朝向）的启发式估计，非真实概率置信度；背面/底部为模型推断区域。正面纹饰由上传照片投影，背面采用正面镜像纹理。",
+  "textureDimensions": [
+    [
+      5424,
+      1536
+    ]
+  ],
+  "glbSHA256": "6f32de37ad026757652685639224be5bd5633b9979cb276d650dd87355c40563",
+  "photo": "art5115820304.jpg",
+  "mouthMode": "auto",
+  "engine": "hunyuan",
+  "quality": {
+    "version": 1,
+    "engine": "hunyuan",
+    "score": 92.8,
+    "grade": "优",
+    "items": {
+      "structure": {
+        "name": "结构完整",
+        "note": "水密性、退化面与法线一致性",
+        "weight": 0.3,
+        "score": 100.0,
+        "detail": {
+          "watertight": true,
+          "windingConsistent": true,
+          "degenerateRatio": 0.0,
+          "eulerNumber": -2
+        }
+      },
+      "silhouette": {
+        "name": "轮廓保真",
+        "note": "模型正投影与照片轮廓的交并比",
+        "weight": 0.3,
+        "score": 97.5,
+        "detail": {
+          "iou": 0.9748,
+          "projectedPixels": 24354,
+          "referencePixels": 24396,
+          "resolution": [
+            144,
+            256
+          ],
+          "samples": 294912
+        }
+      },
+      "texture": {
+        "name": "纹理质量",
+        "note": "贴图密度落在理想区间内的表面积占比",
+        "weight": 0.15,
+        "score": 85.6,
+        "detail": {
+          "wellTexturedArea": 0.856,
+          "stretchP90": 1.743,
+          "stretchP10": 0.513,
+          "texturedFaces": 106002
+        }
+      },
+      "evidence": {
+        "name": "证据充分",
+        "note": "由照片直接观测到的表面占比",
+        "weight": 0.15,
+        "score": 71.4,
+        "detail": {
+          "observedRatio": 0.179,
+          "inferredRatio": 0.653,
+          "singleViewBaseline": 0.25
+        }
+      },
+      "economy": {
+        "name": "网格经济",
+        "note": "面数是否适合实时浏览",
+        "weight": 0.1,
+        "score": 100.0,
+        "detail": {
+          "faces": 110000,
+          "idealRange": [
+            20000,
+            120000
+          ]
+        }
+      }
+    },
+    "method": "结构30 + 轮廓30 + 纹理15 + 证据15 + 经济10，缺项计0并标注"
+  },
+  "assessment": {
+    "score": 92.8,
+    "geometryScore": 92.8,
+    "visualScore": null,
+    "basis": "geometry",
+    "note": "离线或视觉服务不可用，当前使用几何评分",
+    "critical": false,
+    "defects": [],
+    "measurements": {
+      "baseExpansion": 0.9247782300301001,
+      "depthRatio": 1.069220954736598,
+      "expectedDepthRatio": null,
+      "symmetryError": null,
+      "neckStart": null,
+      "neckDepthRatio": null,
+      "rimDepthRatio": null,
+      "mouthState": "open",
+      "cavityDepthRatio": 0.3518,
+      "cavitySaturationRatio": 0.0046,
+      "cavityChromaSpread": 2.0
+    },
+    "actions": {},
+    "redraw": null,
+    "specialtyPenalty": 0.0,
+    "dimensions": {
+      "shapeScore": 98.1,
+      "thicknessScore": null,
+      "decorationScore": 85.6,
+      "photoEvidenceScore": 91.0,
+      "decorationBasis": "texture-geometry",
+      "photoEvidenceBasis": "photo-geometry",
+      "thicknessNote": "缺少侧图或器型厚度证据，厚度不参与评分"
+    }
+  },
+  "steps": [
+    {
+      "stage": "视觉导演规划",
+      "summary": "离线路径保留器型与干扰未知项"
+    },
+    {
+      "stage": "提取照片前景",
+      "summary": "BiRefNet · 保留照片前景"
+    },
+    {
+      "stage": "3D 生成",
+      "summary": "hunyuan · 开始形状推理"
+    },
+    {
+      "stage": "联合质检",
+      "summary": "92.8 分 · 离线或视觉服务不可用，当前使用几何评分"
+    }
+  ]
+}

@@ -18,7 +18,7 @@ const features = [
   {
     no: "壹",
     title: "智能体重建",
-    desc: "七个智能体协作，让瓷器从照片中立起来",
+    desc: "从照片提取器形，切换视角观察细节",
     to: "/studio",
   },
   {
@@ -94,7 +94,7 @@ export default function Home() {
             一张照片，让瓷器重新立起来。
           </p>
           <p className="rise mt-5 max-w-md text-sm leading-loose text-ink-soft sm:text-base" style={{ animationDelay: "0.4s" }}>
-            七步智能体流水线反复评估、驳回、回炉，直到一件可交互的三维文物达标交付。
+            转动器物，比较肩腹，沿着时间轴读懂古瓷的形与美。
           </p>
           <div className="rise mt-9 flex flex-wrap items-center gap-4" style={{ animationDelay: "0.55s" }}>
             <Link to="/studio" className="btn-gold">

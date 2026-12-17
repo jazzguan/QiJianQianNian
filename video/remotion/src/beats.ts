@@ -1,4 +1,4 @@
-import {FPS} from './Root';
+export const FPS = 30;
 
 // 0.9x 实测重拍（小节头），单位秒
 export const DOWNBEATS = [

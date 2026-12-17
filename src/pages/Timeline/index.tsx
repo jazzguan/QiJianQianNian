@@ -54,7 +54,7 @@ export default function TimelinePage() {
   const index = dynasties.findIndex((d) => d.id === activeId);
   /* 连续拖动：朝代之间按比例插值轮廓（按高度重采样 40 点后逐点线性插值），釉色同步渐变 */
   const [pos, setPos] = useState(0);
-  useEffect(() => { if (index >= 0) setPos(index); }, [index, dynasties.length]);
+
   const morph = useMemo(() => {
     const n = dynasties.length;
     if (!n) return null;
@@ -99,7 +99,7 @@ export default function TimelinePage() {
         <Timeline
           dynasties={dynasties}
           activeId={activeId}
-          onChange={setActiveId}
+          onChange={(id) => { setActiveId(id); setPos(Math.max(0, dynasties.findIndex(d => d.id === id))); setSelected(""); }}
         />
         {dynasties.length > 1 && (
           <div className="panel mt-6 p-4 sm:p-5">

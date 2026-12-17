@@ -100,12 +100,11 @@ export function profileFromSketch(raw: { x: number; y: number }[], box: { w: num
   const ys = raw.map((p) => p.y);
   const yMin = Math.min(...ys), yMax = Math.max(...ys);
   const scale = H / Math.max(1, yMax - yMin);
-  const axisX = Math.min(...raw.map((p) => p.x));
+  const axisX = box.w / 2;
   let pts: Pt[] = raw.map((p) => [Math.max(0.05, (p.x - axisX) * scale), (yMax - p.y) * scale] as Pt);
   pts = smooth(pts, 2);
   pts = resample(pts, n);
-  const maxX = Math.max(...pts.map((p) => p[0])) || 1;
-  pts = pts.map((p) => [Math.max(0.05, (p[0] / maxX) * 9.1), p[1]] as Pt);
+  // Use the same scale for height and radius so the drawing retains its proportions.
   // 对称性：旋转成体天然轴对称，这里度量的是草图左右两侧（若绘制了双侧）与中轴的偏差
   let sym = 1;
   if (box.w > 0) {
@@ -122,6 +121,7 @@ export function measure(profile: Pt[], heightCm: number) {
   let maxR = 0, maxRy = 0;
   const body = profile.filter(([, y]) => y > 1.5 && y < H - 0.5);
   for (const [x, y] of body) if (x > maxR) { maxR = x; maxRy = y; }
+  if (!body.length) return { mouth: 0, belly: 0, height: heightCm, foot: 0, bellyPos: 0, ratio: 0 };
   const top = body.reduce((a, b) => (b[1] > a[1] ? b : a), body[0]);
   const foot = body.reduce((a, b) => (b[1] < a[1] ? b : a), body[0]);
   return {
@@ -135,7 +135,7 @@ export function measure(profile: Pt[], heightCm: number) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 自然语言 → 语义解析 → 参数（规则词典 + 可选 LLM 兜底）              */
+/* 自然语言 → 语义解析 → 参数（规则词典）              */
 /* 与后端 interactive_refine.py 的指令解析同一思路：动词/形容词 → 几何量 */
 /* ------------------------------------------------------------------ */
 
@@ -171,12 +171,13 @@ const MODS: { re: RegExp; apply: (p: Params) => void }[] = [
 
 export function parseText(text: string): { params: Params; type: string; glaze: string; hits: string[]; height: number } {
   const hits: string[] = [];
-  let type = "瓶";
+  let type = "";
   let base = TYPES["瓶"];
   for (const k of Object.keys(TYPES)) if (text.includes(k) && k.length > type.length) { type = k; base = TYPES[k]; }
+  type ||= "瓶";
   const params: Params = { ...DEFAULT_PARAMS, ...base };
   const h = text.match(/高\s*(\d+(?:\.\d+)?)\s*(?:cm|厘米|公分)?/);
-  if (h) { params.height = Number(h[1]); hits.push(`通高 ${h[1]} cm`); }
+  if (h && Number(h[1])>0 && Number.isFinite(Number(h[1]))) { params.height = Number(h[1]); hits.push(`通高 ${h[1]} cm`); }
   for (const m of MODS) if (m.re.test(text)) { m.apply(params); if (!m.re.source.startsWith("(\\d")) hits.push(m.re.source.split("|")[0]); }
   const d = text.match(/(?:口径|腹径)\s*(\d+(?:\.\d+)?)/);
   if (d) hits.push(`${text.includes("口径") ? "口径" : "腹径"} ${d[1]} cm`);
@@ -187,8 +188,8 @@ export function parseText(text: string): { params: Params; type: string; glaze: 
 /** 实测尺寸约束：口径/腹径/通高 → 非等比缩放轮廓 */
 export function fitMeasured(profile: Pt[], mouthCm: number, bellyCm: number, heightCm: number): { profile: Pt[]; height: number } {
   const m = measure(profile, 31);
-  const sx = bellyCm / m.belly;
-  const mouthScale = mouthCm / (m.mouth * sx);
+  const sx = bellyCm * 31 / (heightCm * m.belly);
+  const mouthScale = mouthCm * 31 / (heightCm * m.mouth * sx);
   const out = profile.map(([x, y]) => {
     const t = y / 31;
     const k = x < m.mouth / 2 * 1.3 && t > 0.8 ? mouthScale : 1;

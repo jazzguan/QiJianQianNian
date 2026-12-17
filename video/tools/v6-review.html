@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>器见千年 · V6 分段审片</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f7f1e7;color:#183a36;font:16px/1.5 "Microsoft YaHei",sans-serif;margin:0 auto;width:94%;max-width:1860px}
+header,footer,nav div{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{border-bottom:1px solid #cdbfa8;margin-bottom:1.4em}
+h1,b{font-family:"Songti SC",SimSun,serif}h1{font-size:32px;letter-spacing:.12em;margin:.6em 0}
+small,span,a{color:#856443;font-size:14px}a{text-underline-offset:5px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(325px,24%);gap:2vw}
+video{display:block;width:100%;aspect-ratio:16/9;background:#152d2a;border-radius:8px}
+footer{margin-top:14px;flex-wrap:wrap}
+button{color:inherit;background:none;border:none;cursor:pointer;text-align:left;font:inherit}
+nav{display:grid;gap:5px}
+nav div{border-radius:6px;padding-right:12px;border:1px solid transparent}
+nav div:hover{background:#ede3d2}
+nav div.active{background:#e7dbc5;border-color:#c3ac89}
+nav button{display:flex;align-items:center;gap:14px;flex:1;padding:5px}
+img{width:clamp(70px,6.5vw,118px);border-radius:4px}
+b{display:block;font-size:17px;color:#193b36}
+#now{font-variant-numeric:tabular-nums;color:#193b36}
+#restart{border:1px solid #b99b75;padding:6px 18px;border-radius:5px}
+@media(max-width:960px){main{display:block}nav{margin:18px 0}img{width:112px}}
+@media(max-width:520px){h1{font-size:24px}header small{display:none}body{width:96%}b{font-size:16px}img{width:88px}}
+</style>
+<header><h1>器见千年</h1><small>AI 应用与实践　 /　 V6 分段审片　 ·　 1080p　 30 fps</small><a href="../qijianqiannian_v6.mp4" download>保存整片 ↓</a></header>
+<main>
+<section>
+<video controls playsinline preload="metadata" poster="01-opening.jpg" src="../qijianqiannian_v6.mp4"></video>
+<footer><button id="restart">从头播放</button><span id="now"></span><a href="分镜总览.jpg">分镜总览 ↗</a></footer>
+</section>
+<nav aria-label="分段播放"></nav>
+</main>
+<script>
+const chapters=/*CHAPTERS*/[];
+const player=document.querySelector('video'), nav=document.querySelector('nav');
+function playFrom(frame){
+  player.currentTime=frame/30;
+  player.play().catch(()=>{document.querySelector('#now').textContent='请在浏览器中打开整片播放'});
+}
+chapters.forEach(([key,start,time,title],i)=>{
+  const row=document.createElement('div');
+  row.innerHTML='<button><img src="'+key+'.jpg" alt=""><span>0'+(i+1)+'　 /　 '+time+'<b>'+title+'</b></span></button><a download href="'+key+'.mp4" aria-label="保存第'+(i+1)+'段">单段 ↓</a>';
+  row.querySelector('button').onclick=()=>playFrom(start);
+  nav.append(row);
+});
+function sync(){
+  const frame=Math.min(5283,Math.floor(player.currentTime*30+.001));
+  const ix=chapters.findLastIndex(([,start])=>frame>=start);
+  Array.from(nav.children).forEach((e,i)=>e.classList.toggle('active',ix===i));
+  document.querySelector('#now').textContent='第 '+(ix+1)+' 段　·　段内第 '+(frame-chapters[ix][1]+1)+' 帧　/　全片第 '+(frame+1)+' 帧';
+}
+for(const name of ['timeupdate','pause','seeked'])player.addEventListener(name,sync);
+document.querySelector('#restart').onclick=()=>playFrom(0);
+function seekChapter(){
+  const chapter = chapters.find(([key])=>location.hash==='#'+key);
+  if(chapter) player.currentTime=chapter[1]/30;
+}
+if(player.readyState>=1)seekChapter();
+else player.addEventListener('loadedmetadata',seekChapter,{once:true});
+window.addEventListener('hashchange',seekChapter);
+sync();
+</script>
+</html>

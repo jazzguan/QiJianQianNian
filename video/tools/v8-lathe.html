@@ -1,0 +1,91 @@
+<!doctype html><meta charset="utf-8" /><title>旋转成体</title>
+<script type="module">
+  import * as T from "three";
+  import data from "../remotion/src/v8/contours.json";
+  const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(1120, 1280);
+  const scene = new T.Scene(),
+    camera = new T.OrthographicCamera(-0.49, 0.49, 0.56, -0.56, 0.01, 20);
+  camera.position.z = 4;
+  const group = new T.Group();
+  scene.add(group, new T.HemisphereLight(0xfff7ec, 0x5f8884, 1.13));
+  for (const [x, y, z, c, intensity] of [
+    [-4, 5, 6, 0xffeccc, 1.8],
+    [3, 4, -6, 0xfff0dc, 3.1],
+    [4, -1, 4, 0xc6f3fa, 0.65],
+  ]) {
+    const light = new T.DirectionalLight(c, intensity);
+    light.position.set(x, y, z);
+    scene.add(light);
+  }
+  const physical = (color) =>
+    new T.MeshStandardMaterial({
+      color,
+      side: T.DoubleSide,
+      roughness: 0.58,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+  const jade = physical(0x19605d),
+    clay = physical(0xe2d7c2),
+    error = physical(0xb84a29);
+  const line = new T.LineBasicMaterial({ color: 0xf5cf8d, transparent: true, opacity: 0.68 });
+  const front = new T.MeshBasicMaterial({ color: 0xffdf99 });
+  const ease = (x) => (1 - Math.cos(Math.min(1, Math.max(0, x)) * Math.PI)) * 0.5;
+  function surface(points, start, length, mat, grid = false) {
+    const geom = new T.LatheGeometry(points, Math.max(3, Math.ceil(length * 18)), start, length);
+    group.add(new T.Mesh(geom, mat));
+    if (!grid) return;
+    const arr = [];
+    for (let i = 0; i <= Math.ceil(length * 8); i++) {
+      const a = start + Math.min(i / 8, length);
+      for (let j = 0; j < points.length - 1; j++) {
+        for (const p of [points[j], points[j + 1]]) arr.push(p.x * Math.sin(a), p.y, p.x * Math.cos(a));
+      }
+    }
+    for (let j = 0; j < points.length; j += 3) {
+      const p = points[j];
+      for (let i = 0; i < Math.ceil(length * 20); i++) {
+        for (const a of [start + i / 20, start + Math.min(length, (i + 1) / 20)])
+          arr.push(p.x * Math.sin(a), p.y, p.x * Math.cos(a));
+      }
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(arr, 3));
+    group.add(new T.LineSegments(g, line));
+    const path = points.map((p) => new T.Vector3(p.x * Math.sin(start), p.y, p.x * Math.cos(start)));
+    group.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(path), 192, 0.0029, 7, false), front));
+  }
+  window.draw = (name, i) => {
+    for (const obj of [...group.children]) {
+      group.remove(obj);
+      obj.geometry.dispose();
+    }
+    const failed = name === "rim";
+    const values = failed ? data.rose : data.profile;
+    const points = values.map((r, j) => new T.Vector2(r, 0.5 - j / (values.length - 1)));
+    if (!failed) {
+      const t = ease(i / 119),
+        opening = Math.PI * 2 * Math.max(0.0001, t);
+      group.rotation.x = 0.36 * Math.sin(Math.PI * t) + 0.08 * t;
+      line.opacity = 0.68;
+      surface(points.reverse(), Math.PI / 2 - opening, opening, jade, true);
+    } else {
+      const t = ease(i / 75);
+      group.rotation.set(0.07 + 0.37 * t, 0.46 * t, 0);
+      // Omit the foreshortened top edge of the lip. The control surface excludes the ears.
+      const neck = points
+        .map((v, j) => (j >= 17 && j <= 41 ? new T.Vector2(0.105 + (j - 17) * 0.0008, v.y) : v))
+        .slice(4, 126);
+      neck.unshift(new T.Vector2(0.092, 0.26), new T.Vector2(0.098, 0.426), new T.Vector2(0.146, 0.466));
+      neck.unshift(new T.Vector2(0.0001, 0.26));
+      surface(neck.reverse(), 0, Math.PI * 2, clay);
+      const bump = points.slice(26, 42).reverse();
+      const span = 0.055 + 6.228 * t;
+      surface(bump, Math.PI / 2 - span, span, error, true);
+    }
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL("image/png");
+  };
+</script>
