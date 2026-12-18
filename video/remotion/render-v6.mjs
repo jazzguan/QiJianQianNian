@@ -4,17 +4,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-const version = process.argv.includes("--v8") ? "v8" : process.argv.includes("--v7") ? "v7" : "v6";
+const version = ["v13","v12","v11","v10","v9","v8","v7"].find(v=>process.argv.includes("--"+v)) ?? "v6";
+const bookEdition = ["v10","v11","v12","v13"].includes(version);
+const total = 5284;
 process.chdir(path.dirname(fileURLToPath(import.meta.url)));
-const plan = JSON.parse(fs.readFileSync("./src/" + version + "/plan.json", "utf8"));
+const plan = JSON.parse(fs.readFileSync("./src/" + (bookEdition ? "v10" : version) + "/plan.json", "utf8"));
 const dir = path.resolve("../frames/" + version),
   out = path.resolve("../out/" + version);
 for (const p of [dir, out]) fs.mkdirSync(p, { recursive: true });
 const ff = process.env.FFMPEG || "ffmpeg";
 const cmd = (...args) =>
   execFileSync(ff, ["-xerror", "-loglevel", "error", "-y", ...args], { stdio: "inherit" });
-const args = process.argv.slice(2).filter((arg) => arg !== "--v7" && arg !== "--v8");
-const chapters = plan.map(([name, start], i) => ({ name, start, len: (plan[i + 1]?.[1] ?? 5284) - start }));
+const args = process.argv.slice(2).filter((arg) => arg !== "--"+version);
+const chapters = plan.map(([name, start], i) => ({ name, start, len: (plan[i + 1]?.[1] ?? total) - start }));
 const music = "public/audio/bgm.wav";
 const mux = (input, start, n, output) =>
   cmd(
@@ -68,7 +70,7 @@ if (args.length !== 1 || args[0] !== "join") {
         pixelFormat: "yuv420p",
         jpegQuality: 95,
         crf: 16,
-        concurrency: version === "v6" ? 5 : 3,
+        concurrency: bookEdition || ["v6","v9"].includes(version) ? 5 : 3,
         outputLocation: file,
         onProgress: (p) => {
           if (p.renderedFrames - last >= 250) {
@@ -77,24 +79,34 @@ if (args.length !== 1 || args[0] !== "join") {
           }
         },
       });
-      mux(["-i", file], start, len, out + "/" + name + ".mp4");
+      if (version !== "v9" && !bookEdition) mux(["-i", file], start, len, out + "/" + name + ".mp4");
       console.log(name, "ready");
     }
 }
 if (!args.length || args.includes("join")) {
   for (const { name } of chapters) fs.accessSync(dir + "/" + name + ".mp4");
+  if(version==="v9" || bookEdition) for(const {name,start,len} of chapters)
+    mux(["-i",dir+"/"+name+".mp4"],start,len,out+"/"+name+".mp4");
   fs.writeFileSync(dir + "/list.txt", chapters.map((c) => "file " + c.name + ".mp4").join("\n"));
   mux(
     ["-f", "concat", "-safe", "0", "-i", dir + "/list.txt"],
     0,
-    5284,
+    total,
     path.resolve("../out/qijianqiannian_" + version + ".mp4"),
   );
 }
 
 // Export one continuous pair for reviewing the two reconstruction stories.
-if (version === "v8" && (!args.length || args.includes("join"))) {
-  const core = chapters.slice(2, 4);
+if(bookEdition && (!args.length || args.includes("join"))){
+  for(const [first,last,key] of [[0,3,"opening"],[3,5,"reconstruction"]]){
+    const list=dir+"/"+key+".txt";
+    fs.writeFileSync(list,chapters.slice(first,last).map(c=>"file "+c.name+".mp4").join("\n"));
+    mux(["-f","concat","-safe","0","-i",list],chapters[first].start,chapters[last].start-chapters[first].start,out+"/"+key+".mp4");
+  }
+}
+if (["v8","v9"].includes(version) && (!args.length || args.includes("join"))) {
+  const core = version==="v9" ? chapters.slice(4,6) : chapters.slice(2, 4);
+  const prefix = version==="v9" ? "05-06" : "03-04";
   fs.writeFileSync(dir + "/core.txt", core.map(c => "file " + c.name + ".mp4").join("\n"));
-  mux(["-f", "concat", "-safe", "0", "-i", dir + "/core.txt"], core[0].start, core[0].len + core[1].len, out + "/03-04-reconstruction.mp4");
+  mux(["-f", "concat", "-safe", "0", "-i", dir + "/core.txt"], core[0].start, core[0].len + core[1].len, out + "/"+prefix+"-reconstruction.mp4");
 }

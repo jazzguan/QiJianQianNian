@@ -1,7 +1,7 @@
 """Check video timing, detect possible flashes and compare sampled audio with the master WAV."""
 import json
 import sys
-version = "v8" if "--v8" in sys.argv else "v7" if "--v7" in sys.argv else "v6"
+version = next((v for v in ("v13", "v12", "v11", "v10", "v9", "v8", "v7") if "--"+v in sys.argv), "v6")
 import subprocess
 import wave
 from pathlib import Path
@@ -12,7 +12,8 @@ import numpy as np
 from scipy.signal import correlate
 
 root = Path(__file__).resolve().parents[1]
-plan = json.loads((root / f'remotion/src/{version}/plan.json').read_text('utf-8'))
+timeline = "v10" if version in ("v11", "v12", "v13") else version
+plan = json.loads((root / f'remotion/src/{timeline}/plan.json').read_text('utf-8'))
 full = root / f'out/qijianqiannian_{version}.mp4'
 ff = imageio_ffmpeg.get_ffmpeg_exe()
 frames, fps = 5284, 30
@@ -50,6 +51,11 @@ for i, (key, start) in enumerate(plan):
     check(root / f'out/{version}/{key}.mp4', start, end - start)
 if version == "v8":
     check(root / 'out/v8/03-04-reconstruction.mp4', plan[2][1], plan[4][1] - plan[2][1])
+if version == "v9":
+    check(root / 'out/v9/05-06-reconstruction.mp4', plan[4][1], plan[6][1] - plan[4][1])
+if timeline == "v10":
+    check(root / f'out/{version}/opening.mp4', 0, plan[3][1])
+    check(root / f'out/{version}/reconstruction.mp4', plan[3][1], plan[5][1] - plan[3][1])
 check(full, 0, frames)
 cap = cv2.VideoCapture(str(full))
 changes, flat = [], []

@@ -43,7 +43,7 @@ function playFrom(frame){
 }
 chapters.forEach(([key,start,time,title],i)=>{
   const row=document.createElement('div');
-  row.innerHTML='<button><img src="'+key+'.jpg" alt=""><span>0'+(i+1)+'　 /　 '+time+'<b>'+title+'</b></span></button><a download href="'+key+'.mp4" aria-label="保存第'+(i+1)+'段">单段 ↓</a>';
+  row.innerHTML='<button><img src="'+key+'.jpg" alt=""><span>'+String(i+1).padStart(2,'0')+'　 /　 '+time+'<b>'+title+'</b></span></button><a download href="'+key+'.mp4" aria-label="保存第'+(i+1)+'段">单段 ↓</a>';
   row.querySelector('button').onclick=()=>playFrom(start);
   nav.append(row);
 });
