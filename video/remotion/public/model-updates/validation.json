@@ -1,0 +1,18 @@
+[
+  {
+    "file": "meiping-pattern.glb",
+    "bytes": 22590712,
+    "sha256": "68725a5bc38d8dc70b700d86a03c01bbfdfe5423618a8f834c0948e3c2e4143a",
+    "meshes": 1,
+    "images": 1,
+    "externalResources": false
+  },
+  {
+    "file": "rose-rim.glb",
+    "bytes": 11538920,
+    "sha256": "5f356435bd993adccd7c2bcdec5d56f698daf58b21d2c5e128829ead53c6af6e",
+    "meshes": 1,
+    "images": 2,
+    "externalResources": false
+  }
+]
